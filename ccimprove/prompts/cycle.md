@@ -35,9 +35,12 @@ no change must leave them as they were. After your report it runs the app's
 test again, deploys the change with the app's own deploy command, waits for
 fresh evidence and measures every metric again. Every metric is judged, not
 only those you name: the ones you name are what the change should move and
-what it waits on, and any metric that gets worse, named or not, makes the
-cycle regressed. A change that fails the test, is not deployed or regresses
-stops the loop until the owner resolves it. Do not restart, deploy or wait on
+what it waits on (up to the adapter's `verdict_within`, if set), and any
+metric that gets worse, named or not, makes the cycle regressed. A change
+that fails the test or is not deployed stops the loop until the owner
+resolves it, and so does a regression, except on metrics the adapter marks
+`stops = false`: those are recorded and the loop goes on, so the next cycle
+sees them in "The last cycle" and in the ledger. Do not restart, deploy or wait on
 the running app yourself unless the app's rules below tell you to.
 
 ## Limits

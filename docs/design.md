@@ -155,6 +155,11 @@ reason for part of this design.
   for. No separate class of "guard" metrics: every metric already is one.
 - An unresolved change stops the loop and the owner resolves it. ccimprove
   never reverts, and uses no git.
+- Which regressions stop the loop, and how long a verdict may wait, are the
+  app owner's settings in the adapter (`stops` per metric, `verdict_within`),
+  never the session's. They exist because the first app with few samples a
+  day (a trader judged per trade) would otherwise stop on every single-trade
+  verdict, and a metric needing 15 positions held its first cycle for days.
 - What a cycle changed is checked by comparing file sizes and times before and
   after the session, not by version control.
 
@@ -163,7 +168,9 @@ reason for part of this design.
 1. **"Did it help" on small samples.** `min_n` per metric keeps a change from
    being judged on too few samples, and the loop no longer stacks a change on
    an unjudged one, but a verdict is still a measured difference beyond
-   `noise`, not a statistically established one. Confidence intervals would
+   `noise`, not a statistically established one. An app with few samples
+   trades rigor for pace with `verdict_within` and `stops = false`: its
+   verdicts are then a record to read across cycles, not a gate. Confidence intervals would
    need each metric to report its spread, not only `{value, n}`; comparable
    windows and workload normalisation are each app's metric to get right.
 2. **A review** (`ccimprove review`): one cycle since the last review, refused

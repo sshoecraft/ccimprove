@@ -14,7 +14,10 @@ app defines (not only those the session names, so a change that improves one
 number by breaking another is caught), and checks the files that actually
 changed against the files the report lists. A change that fails its test, is
 not deployed or makes any metric worse stops the loop until the owner backs it
-out, fixes it or keeps it; ccimprove never reverts the app's tree itself.
+out, fixes it or keeps it; ccimprove never reverts the app's tree itself. The
+app, not the session, can mark a metric too noisy to stop the loop on
+(`stops = false`: its regressions are recorded, the loop goes on) and cap how
+long a change waits for its verdict (`verdict_within`).
 Each session searches the earlier cycles before choosing a hypothesis.
 
 ```

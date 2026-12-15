@@ -40,6 +40,20 @@ def test_session_settings_and_flags_over_them(app, monkeypatch):
     assert (seen["model"], seen["effort"], seen["cutoff"]) == ("sonnet", "high", 800)
 
 
+def test_stops_and_verdict_within(app):
+    a = load(app)
+    assert a.metrics[0].stops is True and a.verdict_within is None
+    adapter = app / ".ccimprove" / "adapter.toml"
+    text = adapter.read_text().replace("again = [0]", "again = [0]\nverdict_within = 2")
+    adapter.write_text(text + "stops = false\n")
+    a = load(app)
+    assert a.metrics[0].stops is False and a.verdict_within == 2.0
+    adapter.write_text(text.replace("verdict_within = 2", "verdict_within = 0"))
+    with pytest.raises(AdapterError) as exc:
+        load(app)
+    assert "[evidence].verdict_within: must be more than 0 hours" in exc.value.problems
+
+
 def test_session_cutoff_must_not_be_negative(app):
     adapter = app / ".ccimprove" / "adapter.toml"
     adapter.write_text(adapter.read_text() + "\n[session]\ncutoff = -1\n")

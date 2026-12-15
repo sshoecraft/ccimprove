@@ -29,6 +29,9 @@ wait = ""
 # Any other exit is an outage: logged, retried after 15 s doubling to 15 min.
 ready = [0]
 again = []
+# Hours after a change goes live by which it is judged as it stands, even if a
+# metric it named is short of its min_n. Absent = wait as long as it takes.
+# verdict_within = 24
 
 # One [[metric]] per number a change is judged on. The command's last non-empty
 # stdout line is {"value": <number>, "n": <samples>} or a bare number (n = 1).
@@ -41,6 +44,7 @@ better = "lower"      # "higher" or "lower"
 noise = 0.0           # changes smaller than this are flat
 min_n = 1             # samples needed since a change before it is judged
 timeout = 600         # seconds
+stops = true          # false: worse here is recorded, but does not stop the loop
 
 [deploy]
 # Puts a change live. Empty = a change is live as soon as it is made.

@@ -44,8 +44,12 @@ def unresolved_reason(entry: dict, verdict: dict | None) -> str | None:
     if status in NO_CHANGE and entry.get("files_changed"):
         return (f"it ended {status} but these files changed during it: "
                 + ", ".join(entry["files_changed"]))
-    if verdict and verdict.get("outcome") == REGRESSED:
-        return "its change is live and made a metric worse: " + ", ".join(verdict.get("regressions") or [])
+    if verdict:
+        # Verdicts before 0.6.0 have no "stopping": every regression stopped then.
+        stopping = (verdict["stopping"] if "stopping" in verdict
+                    else verdict.get("regressions") if verdict.get("outcome") == REGRESSED else [])
+        if stopping:
+            return "its change is live and made a metric worse: " + ", ".join(stopping)
     return None
 
 

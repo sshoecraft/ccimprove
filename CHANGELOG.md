@@ -4,6 +4,36 @@ What changed in this project, newest first. Every entry is headed with the date
 and the version, `CCIMPROVE_VERSION` in `ccimprove/__init__.py` (before 0.3.0,
 the `VERSION` file): patch for a fix, minor for a feature, major for a break.
 
+## 2026-12-15 — 0.6.0 — verdicts on few samples
+
+The work: an app with few samples a day can run the loop without it stalling
+on a slow metric or stopping on every single-sample verdict.
+
+Why: the first such app, a trader judged per closed trade, had its first
+cycle waiting days for a metric's 15 positions, with no way out but editing
+the ledger. Under 0.5.0 its next verdict, on one trade, would have counted as
+a regression and stopped a loop that runs with nobody there to resolve it.
+And verification dropped every evidence digest but the last, so trades that
+closed while a change was being judged never reached the next cycle.
+
+- ccimprove/adapter.py: `[[metric]].stops` (default true): false records a
+  worse verdict without stopping the loop. `[evidence].verdict_within`
+  (hours, absent = no limit): a change is judged as it stands once it runs
+  out.
+- ccimprove/loop.py: verification honours `verdict_within`, checked before and
+  after each `wait`; a change already past it at start is judged without
+  waiting. The verdict entry records `stopping` (the regressions that stop the
+  loop) and `expired`. Every digest returned during verification is kept and
+  handed to the next cycle together.
+- ccimprove/evidence.py: `wait` takes a deadline, checked between calls.
+- ccimprove/ledger.py: only `stopping` regressions leave a change unresolved;
+  verdicts written before 0.6.0 count every regression, as they did.
+- ccimprove/prompts/cycle.md, ccimprove/report.py, templates/adapter.toml,
+  docs/adapter.md, docs/design.md, docs/getting-started.md, README.md: the two
+  settings.
+- tests: both settings, a limit already passed at start, one running out
+  during the wait, and every digest reaching the next cycle.
+
 ## 2026-12-15 — 0.5.0 — how a change is judged and what follows it
 
 The work: a cycle session no longer chooses what judges its change, and no

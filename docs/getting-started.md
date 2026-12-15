@@ -111,8 +111,14 @@ ccimprove [myapp] cycle 4 is unresolved: its change is live and made a metric wo
 ccimprove [myapp] stopping: no cycle starts on top of an unresolved change. ...
 ```
 
-It stops the same way when the app's test fails or a deploy is declined or
-fails: the change is in the tree, not live. ccimprove reverts nothing. Back the
+A metric the adapter marks `stops = false` is the exception: getting worse
+there is recorded and printed, and the loop goes on. It stops the same way
+when the app's test fails or a deploy is declined or fails: the change is in
+the tree, not live.
+
+If an app's metrics need days to reach `min_n`, `[evidence].verdict_within`
+caps the wait: when it runs out, the change is judged as it stands and the
+loop goes on. ccimprove reverts nothing. Back the
 change out your app's way, fix it, or keep it; the next `ccimprove run` asks
 `Has cycle 4's change been reverted, fixed or kept on purpose? [y/N]` before
 it starts another cycle. See "Unresolved changes" in `docs/adapter.md`.

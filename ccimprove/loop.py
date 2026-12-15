@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from importlib import resources
@@ -17,7 +18,7 @@ from importlib import resources
 from . import changes, evidence, metrics, report, session
 from . import deploy as deploying
 from .adapter import Adapter, command_env
-from .ledger import AWAITING, REGRESSED, Ledger, Lock, unresolved_reason
+from .ledger import AWAITING, Ledger, Lock
 
 FIRST_WINDOW = timedelta(hours=24)
 DIGEST_HEAD = 600
@@ -144,10 +145,10 @@ class Runner:
     def line(self, text: str) -> None:
         self.say(f"ccimprove [{self.adapter.name}] {text}")
 
-    def wait(self, cycle: int, since: str) -> str:
+    def wait(self, cycle: int, since: str, until: float | None = None) -> str | None:
         self.line(f"waiting for evidence: {self.adapter.wait}")
         return evidence.wait(self.adapter, command_env(self.adapter, since, cycle), say=self.line,
-                             outage=self.ledger.append)
+                             outage=self.ledger.append, until=until)
 
     def measure(self, cycle: int, since: str, names: list[str] | None = None) -> list[metrics.Reading]:
         readings = metrics.measure(self.adapter, command_env(self.adapter, since, cycle), names)
@@ -155,33 +156,57 @@ class Runner:
                             "metrics": readings_dict(readings)})
         return readings
 
-    def verify(self, entry: dict) -> tuple[str, str]:
+    def deadline(self, live_at: str) -> float | None:
+        """Epoch seconds by which a change that went live at `live_at` is judged
+        as it stands ([evidence].verdict_within), or None: wait as long as it takes."""
+        if self.adapter.verdict_within is None:
+            return None
+        return datetime.fromisoformat(live_at).timestamp() + self.adapter.verdict_within * 3600
+
+    def verify(self, entry: dict) -> tuple[str, str | None]:
         """Wait and re-measure every metric until each one the change named has
-        min_n samples since it went live; then judge every metric, named or not,
-        and record the verdicts and the cycle's outcome. A metric the change did
-        not name is judged too, because the session does not choose what judges
-        its change; one still short of its min_n is `too-few`, not a verdict.
-        Returns (outcome, the last digest: fresh evidence for the next cycle)."""
+        min_n samples since it went live, or until [evidence].verdict_within runs
+        out; then judge every metric, named or not, and record the verdicts and
+        the cycle's outcome. A metric the change did not name is judged too,
+        because the session does not choose what judges its change; one still
+        short of its min_n is `too-few`, not a verdict.
+
+        Every digest the wait returns meanwhile is kept: it is evidence the next
+        cycle has not seen. Returns (outcome, those digests together, or None)."""
         cycle = entry["cycle"]
         since = entry["deploy"]["at"]
         named = [n for n in entry["report"]["metrics"] if self.adapter.metric(n)]
         before = {k: metrics.Reading.from_dict(k, v) for k, v in (entry.get("before") or {}).items()}
+        until = self.deadline(since)
+        digests: list[str] = []
         while True:
-            digest = self.wait(cycle, since)
+            expired = until is not None and time.time() >= until
+            if not expired:
+                digest = self.wait(cycle, since, until=until)
+                if digest is not None:
+                    digests.append(digest)
+                expired = until is not None and time.time() >= until
             after = [r for r in self.measure(cycle, since) if self.adapter.metric(r.name)]
             short = [r for r in after
                      if r.name in named and not r.error and r.n < self.adapter.metric(r.name).min_n]
-            if short:
+            if short and not expired:
                 self.line("judging cycle %d needs more evidence: %s" % (cycle, ", ".join(
                     f"{r.name} {r.n}/{self.adapter.metric(r.name).min_n}" for r in short)))
                 continue
+            if short:
+                self.line(f"cycle {cycle}: [evidence].verdict_within ({self.adapter.verdict_within:g}h) "
+                          "has run out; judging it as it stands")
             verdicts = {r.name: metrics.verdict(self.adapter.metric(r.name), before.get(r.name), r)
                         for r in after}
             result = metrics.outcome(verdicts, named)
             regressions = [k for k, v in verdicts.items() if v == "worse"]
-            self.ledger.append({"kind": "verdict", "cycle": cycle, "since": since, "named": named,
-                                "after": readings_dict(after), "verdicts": verdicts,
-                                "outcome": result, "regressions": regressions})
+            stopping = [k for k in regressions if self.adapter.metric(k).stops]
+            record = {"kind": "verdict", "cycle": cycle, "since": since, "named": named,
+                      "after": readings_dict(after), "verdicts": verdicts,
+                      "outcome": result, "regressions": regressions, "stopping": stopping}
+            if short:
+                record["expired"] = self.adapter.verdict_within
+            self.ledger.append(record)
             parts = {True: [], False: []}
             for r in after:
                 b = before.get(r.name)
@@ -192,7 +217,10 @@ class Runner:
             if parts[False]:
                 text += "; not named: " + "; ".join(parts[False])
             self.line(text)
-            return result, digest
+            if regressions and not stopping:
+                self.line(f"cycle {cycle}: worse on {', '.join(regressions)}, which the adapter sets "
+                          "not to stop the loop (stops = false); recorded, going on")
+            return result, (evidence.tail("\n\n".join(digests)) if digests else None)
 
     def cycle(self, digest: str | None) -> tuple[str, str | None]:
         """One cycle. Returns (status, digest for the next cycle or None)."""
@@ -251,7 +279,7 @@ class Runner:
             return entry["status"], None
         self.line(f"cycle {n}: live at {entry['deploy']['at']}; judging it on fresh evidence")
         result, digest = self.verify(entry)
-        return (REGRESSED if result == REGRESSED else AWAITING), digest
+        return result, digest
 
     def say_files(self, n: int, entry: dict) -> None:
         """Name files that changed during the session but are not in its report."""
@@ -305,8 +333,9 @@ class Runner:
             if pending:
                 self.line(f"cycle {pending['cycle']}'s change is live and not yet judged; judging it first")
                 result, digest = self.verify(pending)
-                if result == REGRESSED:
-                    self.stop_unresolved(pending, unresolved_reason(pending, self.ledger.verdict(pending["cycle"])))
+                open_item = self.ledger.unresolved()
+                if open_item and open_item[0].get("cycle") == pending["cycle"]:
+                    self.stop_unresolved(*open_item)
                     return 1
             if not self.resolve():
                 return 1

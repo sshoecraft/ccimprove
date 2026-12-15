@@ -28,11 +28,13 @@ paths in `[change].may_change`.
 5. run the app's test again;
 6. deploy (the app's `deploy` command, asked first unless `auto = true`);
 7. wait for fresh evidence and measure every metric again until each metric
-   the change named has `min_n` samples since it went live; judge every
-   metric, named or not, and the cycle's outcome (see "Verdicts");
+   the change named has `min_n` samples since it went live (or
+   `verdict_within` runs out); judge every metric, named or not, and the
+   cycle's outcome (see "Verdicts");
 8. append everything to `.ccimprove/ledger.jsonl`;
 9. stop, if the change is unresolved: it failed the test, was not deployed,
-   regressed a metric, or files changed with no report of a change (see
+   made worse a metric with `stops = true`, or files changed with no report
+   of a change (see
    "Unresolved changes"). Otherwise, the next cycle.
 
 The app supplies only what ccimprove cannot know: how to wait for evidence, how
@@ -98,6 +100,7 @@ is caught afterwards (see "What a cycle actually changed").
 | `wait` | string | `""` | shell command that blocks until there is something worth a cycle, then prints a short digest of it on stdout and exits. Required by `run` |
 | `ready` | list of ints | `[0]` | exit codes meaning: evidence is here |
 | `again` | list of ints | `[]` | exit codes meaning: nothing yet, call `wait` again at once |
+| `verdict_within` | number of hours > 0 | absent | how long after a change goes live it may wait for its verdict. When it runs out the change is judged as it stands (see "Verdicts"). Absent = wait as long as it takes |
 
 Any other exit code is an outage: it is printed, recorded in the ledger, and
 `wait` is called again after 15 s, doubling to 15 minutes. A code may not be in
@@ -106,6 +109,15 @@ both lists.
 `wait` is also how a change is verified: after a change goes live, `run` calls
 `wait` again and measures after each return until it has enough samples. So
 `wait` should return whenever there is new evidence, not only on a fault.
+Every digest `wait` returns while a change is being verified is kept and
+handed to the next cycle together (the last 4,000 characters), so evidence
+that arrived during verification is not lost.
+
+`verdict_within` is checked before each call of `wait` and each time it
+returns (ready, again or an outage), not on a timer of its own: a `wait` that
+blocks for up to 10 minutes before exiting with an `again` code gets it checked
+at least every 10 minutes. A change already past its limit when `run` starts is
+judged at once, without waiting.
 A good shape: a watcher that blocks up to some number of seconds, exits 3 with
 a digest at the first fault and 0 with "no fault" when the time is up, so
 `ready = [3]`, `again = [0]`.
@@ -126,6 +138,7 @@ One table per number a change is judged on; at least one.
 | `noise` | number | `0` | a change smaller than this is `flat` |
 | `min_n` | integer ≥ 1 | `1` | samples needed since a change before it is judged on this metric |
 | `timeout` | integer seconds | `600` | the command is stopped after this and the metric counts as failed |
+| `stops` | bool | `true` | `true`: a `worse` verdict on this metric leaves the change unresolved and stops the loop. `false`: it is recorded and shown, and the loop goes on. For a metric judged on too few samples for one verdict to mean anything (one trade's profit), or an app that runs with nobody to resolve a stop |
 
 **Output.** The command's last non-empty stdout line is either a JSON object
 `{"value": <number>, "n": <whole number of samples>}` or a bare number (then
@@ -152,7 +165,10 @@ name.
 
 The report's named metrics are what verification waits on: `run` keeps
 waiting for evidence until each of them has `min_n` samples since the change
-went live. The others are judged as they stand at that moment.
+went live, or until `[evidence].verdict_within` runs out. The others are
+judged as they stand at that moment. When `verdict_within` runs out, every
+metric is judged as it stands: a named one short of its `min_n` is `too-few`,
+and the verdict entry records `expired`.
 
 Each metric gets one verdict, comparing the reading after the change with the
 one taken before the cycle:
@@ -161,7 +177,7 @@ one taken before the cycle:
 |---|---|
 | `better`, `worse` | it moved by at least `noise`, in or against its `better` direction |
 | `flat` | it moved by less than `noise` |
-| `too-few` | `n` < `min_n`: not enough evidence yet, so no judgment. Normal for an unnamed metric that samples slowly; for a named one, only if verification was interrupted |
+| `too-few` | `n` < `min_n`: not enough evidence yet, so no judgment. Normal for an unnamed metric that samples slowly; for a named one, only when `verdict_within` ran out |
 | `no-baseline` | the reading before the cycle failed |
 | `failed` | the reading after the change failed |
 
@@ -175,7 +191,11 @@ The cycle gets one **outcome** from those:
 | `flat` | otherwise |
 
 `regressed` leaves the change unresolved and stops the loop (see "Unresolved
-changes"). A difference beyond `noise` with `n` ≥ `min_n` is a measured
+changes") when a metric that got worse has `stops = true`, the default. The
+verdict entry lists every metric that got worse in `regressions`, and those
+that stop the loop in `stopping`. A regression only on metrics with
+`stops = false` is recorded and printed, and the loop goes on. Either way the
+next session is shown the verdict. A difference beyond `noise` with `n` ≥ `min_n` is a measured
 difference, not a statistically established one; set `noise` and `min_n` to
 what you would trust for that metric (design, Open 1).
 
@@ -268,7 +288,8 @@ cycle leaves its change **unresolved** when:
 - the app's test failed (`tests-failed`), or the deploy was declined, waiting
   or failed (`deploy-declined`, `deploy-waiting`, `deploy-failed`): the
   change is in the tree and not live;
-- its outcome is `regressed`: the change is live and made a metric worse;
+- its outcome is `regressed` on a metric with `stops = true`: the change is
+  live and made that metric worse;
 - files changed during a session that sent no report (`no-report`,
   `stopped`) or reported `"changed": false`.
 

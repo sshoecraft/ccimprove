@@ -42,6 +42,10 @@ SCHEMA = {
                  "digest a cycle session starts from. Required by `run`"),
         "ready": ("list[int]", False, [0], "exit codes of `wait` that mean: evidence is here"),
         "again": ("list[int]", False, [], "exit codes of `wait` that mean: nothing yet, call again"),
+        "verdict_within": ("float", False, None,
+                           "hours after a change goes live by which it is judged as it stands, even if a "
+                           "named metric is short of its min_n; checked whenever `wait` returns; "
+                           "absent = wait as long as it takes"),
     },
     "metric": {
         "name": ("str", True, None, "unique name; a cycle's report names the metrics its change should move"),
@@ -51,6 +55,9 @@ SCHEMA = {
         "noise": ("float", False, 0.0, "a change of the value smaller than this is flat"),
         "min_n": ("int", False, 1, "samples needed since a change before it is judged on this metric"),
         "timeout": ("int", False, 600, "seconds before the command is stopped and counted as failed"),
+        "stops": ("bool", False, True,
+                  "true: a worse verdict on this metric stops the loop until the owner resolves it; "
+                  "false: it is recorded and shown, and the loop goes on"),
     },
     "deploy": {
         "command": ("str", False, "", "shell command that puts a change live; empty = live as soon as it is made"),
@@ -85,6 +92,7 @@ class Metric:
     noise: float = 0.0
     min_n: int = 1
     timeout: int = 600
+    stops: bool = True
 
 
 @dataclass
@@ -99,6 +107,7 @@ class Adapter:
     ready: list[int]
     again: list[int]
     metrics: list[Metric] = field(default_factory=list)
+    verdict_within: float | None = None
     deploy: str = ""
     deploy_auto: bool = False
     model: str = ""
@@ -224,6 +233,9 @@ def load(root: Path) -> Adapter:
             problems.append(f"[evidence]: exit codes in both ready and again: {sorted(both)}")
         if not evidence["ready"]:
             problems.append("[evidence].ready: empty; `wait` could never report evidence")
+    within = evidence["verdict_within"]
+    if type_ok("float", within) and within <= 0:
+        problems.append("[evidence].verdict_within: must be more than 0 hours")
     if not metrics:
         problems.append("[[metric]]: none; at least one is needed to judge a change")
     cutoff = tables["session"]["cutoff"]
@@ -246,8 +258,9 @@ def load(root: Path) -> Adapter:
         wait=evidence["wait"],
         ready=evidence["ready"],
         again=evidence["again"],
+        verdict_within=float(evidence["verdict_within"]) if evidence["verdict_within"] is not None else None,
         metrics=[Metric(name=m["name"], command=m["command"], better=m["better"], noise=float(m["noise"]),
-                        min_n=m["min_n"], timeout=m["timeout"]) for m in metrics],
+                        min_n=m["min_n"], timeout=m["timeout"], stops=m["stops"]) for m in metrics],
         deploy=deploy["command"],
         deploy_auto=deploy["auto"],
         model=session["model"],

@@ -26,7 +26,8 @@ FIELDS = {
     "tests": ("str", True, False, "the tests run and their result"),
     "metrics": ("list[str]", True, False,
                 "names of the adapter's metrics this change should move: what the verdict waits on. "
-                "Every metric is judged, and any that gets worse makes the cycle regressed"),
+                "Every metric is judged, and any that gets worse makes the cycle regressed"
+                " (and stops the loop, unless the adapter sets that metric's stops = false)"),
     "upstream": ("str", False, False, "a cause found outside [change].may_change, for whoever owns it"),
     "next": ("str", False, False, "the open hypothesis, if any, for the next cycle"),
 }

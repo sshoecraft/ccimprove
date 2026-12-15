@@ -258,6 +258,82 @@ def test_pending_change_is_judged_first(tmp_path, monkeypatch):
     assert any("judging it first" in line for line in lines)
 
 
+def test_a_metric_that_does_not_stop_is_recorded_and_the_loop_goes_on(tmp_path, monkeypatch):
+    goals = ("if [ -f src/fixed ]; then echo '{\"value\": 1, \"n\": 4}'; "
+             "else echo '{\"value\": 9, \"n\": 4}'; fi")
+    app = two_metric_app(tmp_path, goals)
+    adapter = app / ".ccimprove" / "adapter.toml"
+    adapter.write_text(adapter.read_text() + "stops = false\n")
+    fake_ccloop(tmp_path, monkeypatch)
+    r, lines = runner(app, fake_session())
+    assert r.run() == 0
+    led = Ledger(app / ".ccimprove")
+    v = led.verdict(1)
+    assert v["outcome"] == "regressed" and v["regressions"] == ["goals"] and v["stopping"] == []
+    assert led.unresolved() is None
+    assert any("stops = false" in line for line in lines)
+
+
+WITHIN = """
+[app]
+name = "toy"
+
+[change]
+may_change = ["src/**"]
+
+[evidence]
+wait = '''{wait}'''
+ready = [3]
+again = [0]
+verdict_within = {within}
+
+[[metric]]
+name = "slow"
+command = '''{metric}'''
+better = "higher"
+min_n = {min_n}
+"""
+
+
+def pending_entry(at):
+    return {"kind": "cycle", "cycle": 1, "status": "awaiting-verdict",
+            "before": {"slow": {"value": 1.0, "n": 1}},
+            "report": {"metrics": ["slow"]}, "deploy": {"status": "deployed", "at": at}}
+
+
+def test_verdict_within_already_run_out_judges_without_waiting(tmp_path):
+    app = make_app(tmp_path / "app", WITHIN.format(
+        wait="touch waited; exit 3", within=1, metric="echo '{\"value\": 2, \"n\": 1}'", min_n=15))
+    lines = []
+    r = Runner(load(app), once=True, say=lines.append, start_session=fake_session(), interactive=True)
+    result, digest = r.verify(pending_entry("2026-01-01T00:00:00+00:00"))
+    assert not (app / "waited").exists() and digest is None
+    v = Ledger(app / ".ccimprove").verdict(1)
+    assert v["verdicts"] == {"slow": "too-few"} and v["outcome"] == "inconclusive" and v["expired"] == 1.0
+    assert any("verdict_within (1h) has run out" in line for line in lines)
+
+
+def test_verdict_within_runs_out_while_waiting(tmp_path):
+    from ccimprove.ledger import now
+    app = make_app(tmp_path / "app", WITHIN.format(
+        wait="sleep 1; exit 0", within=0.0005, metric="echo '{\"value\": 2, \"n\": 1}'", min_n=15))
+    r = Runner(load(app), once=True, say=lambda s: None, start_session=fake_session(), interactive=True)
+    result, digest = r.verify(pending_entry(now()))
+    assert result == "inconclusive" and digest is None
+    assert Ledger(app / ".ccimprove").verdict(1)["expired"] == 0.0005
+
+
+def test_every_digest_during_verification_reaches_the_next_cycle(tmp_path):
+    wait = 'n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count; echo "trade $n closed"; exit 3'
+    metric = 'echo "{\\"value\\": 2, \\"n\\": $(cat count)}"'
+    app = make_app(tmp_path / "app", WITHIN.format(wait=wait, within=24, metric=metric, min_n=3))
+    from ccimprove.ledger import now
+    r = Runner(load(app), once=True, say=lambda s: None, start_session=fake_session(), interactive=True)
+    result, digest = r.verify(pending_entry(now()))
+    assert result == "improved"
+    assert digest.splitlines() == ["trade 1 closed", "", "trade 2 closed", "", "trade 3 closed"]
+
+
 def test_outcome():
     from ccimprove.metrics import outcome
     assert outcome({"a": "better", "b": "worse"}, ["a"]) == "regressed"
