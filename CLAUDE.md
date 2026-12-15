@@ -23,7 +23,7 @@ the machine it is developed on, goes in a tracked file: that belongs in
 |---|---|---|
 | design | `docs/design.md` | what the loop is, why it is shaped this way, what is decided and open |
 | the contract | `docs/adapter.md`, `docs/getting-started.md` | what apps implement against: change them with the code, never after |
-| the command | `ccimprove/` | `cli` (init, measure, run, report, hook), `adapter` (SCHEMA, load), `loop` (the cycle), `session` (ccloop launch), `scope` (edit hook), `report`, `metrics`, `evidence`, `deploy`, `ledger`; `prompts/cycle.md` is every session's cycle discipline |
+| the command | `ccimprove/` | `cli` (init, measure, run, report, hook), `adapter` (SCHEMA, load), `loop` (the cycle), `session` (ccloop launch), `scope` (edit hook), `changes` (what a session actually changed), `report`, `metrics`, `evidence`, `deploy`, `ledger`; `prompts/cycle.md` is every session's cycle discipline |
 | transcript reader | `tools/transcripts.py` | session inventory, dumps, what people typed, tool use, synthetic errors, from Claude Code `*.jsonl` |
 
 Install: `PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install --user -e .`

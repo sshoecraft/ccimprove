@@ -4,7 +4,18 @@ Continuous improvement for an app, run by Claude Code. The app says how to
 wait for evidence, how to measure itself, what may be changed and how a change
 goes live; `ccimprove run` does the rest, one cycle at a time: measure, wait
 for evidence, one Claude Code session that proves a cause and makes one change,
-test, deploy, judge the change on fresh evidence, record, repeat.
+test, deploy, judge the change on fresh evidence, record, repeat. A session
+that proves no cause changes nothing and says why; that is a valid outcome,
+recorded like any other, and the loop waits for new evidence.
+
+The session proposes; it does not judge itself. ccimprove runs the app's test
+itself rather than trusting the report, judges a change on every metric the
+app defines (not only those the session names, so a change that improves one
+number by breaking another is caught), and checks the files that actually
+changed against the files the report lists. A change that fails its test, is
+not deployed or makes any metric worse stops the loop until the owner backs it
+out, fixes it or keeps it; ccimprove never reverts the app's tree itself.
+Each session searches the earlier cycles before choosing a hypothesis.
 
 ```
 cd ~/src/myapp

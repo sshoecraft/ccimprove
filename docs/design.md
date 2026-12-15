@@ -65,6 +65,26 @@ Lessons the first such loop paid for, which ccimprove carries for every app:
   app can each be in a different time zone.
 - **Done is checked, not claimed.** A session's report that its tests passed
   is not proof; ccimprove runs the app's test itself before a change counts.
+- **The session never controls what judges it.** It names the metrics its
+  change should move, but every metric is measured and judged, and any one
+  that gets worse makes the cycle regressed. It lists the files it changed,
+  but the files that actually changed are compared with that list. It cannot
+  edit the adapter, the ledger or the metrics' definitions (`.ccimprove/` is
+  refused by the scope hook).
+- **No cycle builds on an unresolved change.** A change that failed its test,
+  was not deployed, regressed a metric, or left files changed with no report
+  of a change stops the loop until the owner says it is resolved. Otherwise
+  the next change lands on top of it and neither verdict means anything.
+  ccimprove does not revert: it acts on an app only through the adapter, the
+  app need not use git, and the tree may hold the owner's own work.
+- **Earlier cycles before a new hypothesis.** Each session searches the
+  ledger for the cycles that bear on its evidence, so a disproven hypothesis
+  or a regressed change is not tried again without new evidence.
+- **No change is a result.** A cycle exists to find a cause, not to produce a
+  change. When the evidence proves none (too little evidence, nothing worth
+  the risk, or a cause outside what the app lets a cycle change), the session
+  changes nothing and its report says which. An unproven change would make the
+  next verdict meaningless, so starting a cycle never obliges one.
 
 ## What each app supplies
 
@@ -82,7 +102,8 @@ app's choice, made in its adapter. The adapter says:
 - **Change scope:** what a cycle may change and what it must never touch,
   enforced by a hook and deny rules, not only stated.
 - **Test and deploy:** the app's own commands; ccimprove runs them, the cycle
-  session never does.
+  session never does. How a change is backed out is the app's too; ccimprove
+  only stops and asks the owner.
 - **The app's rules for a cycle,** in a file of its own.
 
 ## The runner
@@ -130,15 +151,30 @@ reason for part of this design.
 - One adapter per app, in the app's tree, written by the app's own session
   from ccimprove's docs.
 - Public, with nothing specific to any app in the repository.
+- Every metric judges every change; the report's metrics only say what to wait
+  for. No separate class of "guard" metrics: every metric already is one.
+- An unresolved change stops the loop and the owner resolves it. ccimprove
+  never reverts, and uses no git.
+- What a cycle changed is checked by comparing file sizes and times before and
+  after the session, not by version control.
 
 ## Open
 
 1. **"Did it help" on small samples.** `min_n` per metric keeps a change from
-   being judged on too few samples, but two changes aimed at the same slow
-   metric can still overlap before either is judged.
+   being judged on too few samples, and the loop no longer stacks a change on
+   an unjudged one, but a verdict is still a measured difference beyond
+   `noise`, not a statistically established one. Confidence intervals would
+   need each metric to report its spread, not only `{value, n}`; comparable
+   windows and workload normalisation are each app's metric to get right.
 2. **A review** (`ccimprove review`): one cycle since the last review, refused
    while `run` holds the lock, for apps whose evidence comes once a day.
    Agreed in principle, not built.
 3. **What an agent is shown about its own results,** if anything. Showing an
    agent its numbers can steer it; whether that is wanted is each app owner's
    call.
+4. **Unattended operation.** Today an owner at the terminal resolves what the
+   loop stops on. Running with nobody there would need optional adapter
+   commands to set a change aside and to back it out (the app's way: git, a
+   redeploy), and real isolation of the session (a separate worktree or a
+   sandbox) instead of a hook and an after-the-fact file check. Not built:
+   `run` is an interactive CLI.

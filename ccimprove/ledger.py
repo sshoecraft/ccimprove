@@ -6,8 +6,17 @@ from what it says. Entry kinds:
 
 - `measure`: the metrics at one moment, and the window they cover;
 - `outage`: the evidence wait failed (exit code not in ready or again);
-- `cycle`: one cycle: its report, test result, deploy and the metrics before it;
-- `verdict`: a deployed change judged on the evidence since it went live.
+- `cycle`: one cycle: its report, the files it actually changed, test result,
+  deploy and the metrics before it;
+- `verdict`: a deployed change judged on the evidence since it went live: every
+  metric's verdict and the cycle's outcome;
+- `resolved`: the owner said a change left unresolved (below) has been dealt
+  with.
+
+A cycle leaves its change unresolved when it failed the test, was not
+deployed, regressed a metric, or changed files with no accepted report (or a
+report of no change). `run` stops there and does not start another cycle on
+top of it until the owner says it is resolved.
 """
 from __future__ import annotations
 
@@ -19,6 +28,25 @@ from pathlib import Path
 LEDGER = "ledger.jsonl"
 LOCK = "run.lock"
 AWAITING = "awaiting-verdict"
+REGRESSED = "regressed"
+
+#: Cycle statuses that leave a change in the tree, tested or not, that is not live.
+NOT_LIVE = {"tests-failed", "deploy-declined", "deploy-waiting", "deploy-failed"}
+#: Cycle statuses that should have left the tree as it was.
+NO_CHANGE = {"no-change", "no-report", "stopped"}
+
+
+def unresolved_reason(entry: dict, verdict: dict | None) -> str | None:
+    """Why this cycle's change is unresolved, or None if it is not."""
+    status = entry.get("status")
+    if status in NOT_LIVE:
+        return f"its change is in the tree and not live ({status})"
+    if status in NO_CHANGE and entry.get("files_changed"):
+        return (f"it ended {status} but these files changed during it: "
+                + ", ".join(entry["files_changed"]))
+    if verdict and verdict.get("outcome") == REGRESSED:
+        return "its change is live and made a metric worse: " + ", ".join(verdict.get("regressions") or [])
+    return None
 
 
 def now() -> str:
@@ -80,6 +108,19 @@ class Ledger:
             if e.get("kind") == "verdict" and e.get("cycle") == cycle:
                 return e
         return None
+
+    def unresolved(self) -> tuple[dict, str] | None:
+        """The newest cycle, and why, if it left its change unresolved and the
+        owner has not said it is resolved. Only the newest: `run` stops at every
+        unresolved change, so none older can be open."""
+        last = self.last_cycle()
+        if not last:
+            return None
+        n = last.get("cycle")
+        if any(e.get("kind") == "resolved" and e.get("cycle") == n for e in self.entries()):
+            return None
+        reason = unresolved_reason(last, self.verdict(n))
+        return (last, reason) if reason else None
 
 
 class LockHeld(Exception):

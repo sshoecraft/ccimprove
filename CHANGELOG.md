@@ -4,6 +4,56 @@ What changed in this project, newest first. Every entry is headed with the date
 and the version, `CCIMPROVE_VERSION` in `ccimprove/__init__.py` (before 0.3.0,
 the `VERSION` file): patch for a fix, minor for a feature, major for a break.
 
+## 2026-12-15 — 0.5.0 — how a change is judged and what follows it
+
+The work: a cycle session no longer chooses what judges its change, and no
+cycle builds on a change that was not cleanly judged.
+
+Why: only the metrics a report named were measured after a change, so a change
+that improved one metric by breaking another was recorded as better. A change
+that failed its test or was not deployed stayed in the tree and the loop went
+on, so the next change landed on top of it and neither could be judged. The
+report's file list was taken on trust. And each session saw only the last
+cycle, so it could retry a hypothesis an earlier cycle had disproved.
+
+- ccimprove/loop.py: after a change goes live, every metric is measured and
+  judged; verification still waits only for the named metrics' `min_n`, and
+  an unnamed one short of its `min_n` is `too-few`. The verdict entry holds
+  the cycle's `outcome` (improved, regressed, inconclusive, flat), `named` and
+  `regressions`. `run` stops on an unresolved change (test failed; deploy
+  declined, waiting or failed; regressed; files changed with no report of a
+  change) and, at the next start, asks whether it has been resolved before
+  any new cycle.
+- ccimprove/metrics.py: `outcome`.
+- ccimprove/ledger.py: `resolved` entries; `unresolved`.
+- ccimprove/changes.py (new): the files a session may change, by size and
+  modification time, before and after the session; `files_changed` and
+  `files_unreported` in the cycle's ledger entry. No git.
+- ccimprove/prompts/cycle.md: search the ledger's earlier cycles before
+  choosing a hypothesis; every metric is judged; the file check; what stops
+  the loop.
+- ccimprove/report.py: the `files` and `metrics` field descriptions.
+- docs/adapter.md: verdicts and outcomes, "What a cycle actually changed",
+  "Unresolved changes"; docs/design.md: the principles, decisions and open
+  items (statistics; unattended operation); docs/getting-started.md, README.md.
+- tests/test_loop.py: unnamed regressions, unnamed metrics short of `min_n`,
+  the stop and resolve prompt, headless refusal, a failed test stopping the
+  loop, the file check, and the snapshot.
+
+## 2026-12-15 — 0.4.1 — the docs: a cycle that changes nothing
+
+The work: the docs say that a cycle may end with no change, and what happens
+then.
+
+Why: only the session's own prompt said it. The README, design and adapter
+docs described every cycle as making one change, so a reader of the docs alone
+(a reviewer, or an app's session writing its adapter) could not tell that
+doing nothing is a valid, recorded outcome.
+
+- README.md, docs/design.md ("No change is a result"), docs/adapter.md (the
+  cycle steps and the report's `"changed": false`), docs/getting-started.md
+  (what `run` prints for it).
+
 ## 2026-12-15 — 0.4.0 — session settings in the adapter
 
 The work: an app sets how its cycle sessions run (model, effort, ccloop's

@@ -21,9 +21,12 @@ FIELDS = {
     "changed": ("bool", True, True, "true if this cycle changed files, false if it changed nothing"),
     "cause": ("str", True, True, "what the evidence showed and the cause found, or why none was found"),
     "change": ("str", True, False, "what was changed and why that addresses the cause"),
-    "files": ("list[str]", True, False, "every file the change touched"),
+    "files": ("list[str]", True, False,
+              "every file the change touched; checked against the files that actually changed"),
     "tests": ("str", True, False, "the tests run and their result"),
-    "metrics": ("list[str]", True, False, "names of the adapter's metrics this change should move"),
+    "metrics": ("list[str]", True, False,
+                "names of the adapter's metrics this change should move: what the verdict waits on. "
+                "Every metric is judged, and any that gets worse makes the cycle regressed"),
     "upstream": ("str", False, False, "a cause found outside [change].may_change, for whoever owns it"),
     "next": ("str", False, False, "the open hypothesis, if any, for the next cycle"),
 }

@@ -1,8 +1,8 @@
 # Structural Map — ccimprove
 
 **Generated**: 2026-12-15
-**Source files scanned**: 42
-**Approximate token count**: 1027
+**Source files scanned**: 44
+**Approximate token count**: 1200
 **Parser**: regex
 
 ## Notation
@@ -35,6 +35,15 @@
   class AdapterError { Exception }
   class Metric
   class Adapter
+
+[ccimprove/changes.py]
+  fn walk_roots(patterns: list[str]) -> list[str]
+  fn snapshot(adapter: Adapter) -> dict[str, tuple[int, int]]
+  fn wanted(path: str) -> bool
+  fn add(path: str) -> None
+  fn changed(before: dict, after: dict) -> list[str]
+  fn shown(path: str, root: Path) -> str
+  fn compare(actual: list[str], reported: list[str], root: Path) -> dict
 
 [ccimprove/cli.py]
   fn build_parser() -> argparse.ArgumentParser
@@ -86,7 +95,10 @@
   fn line(self, text: str) -> None
   fn wait(self, cycle: int, since: str) -> str
   fn measure(self, cycle: int, since: str, names: list[str] | None = None) -> list[metrics.Reading]
-  fn verify(self, entry: dict) -> str
+  fn verify(self, entry: dict) -> tuple[str, str]
+  fn say_files(self, n: int, entry: dict) -> None
+  fn stop_unresolved(self, entry: dict, reason: str) -> None
+  fn resolve(self) -> bool
   fn run(self) -> int
   class Runner
 
@@ -97,6 +109,7 @@
   fn run_one(metric: Metric, root: Path, env: dict) -> Reading
   fn measure(adapter: Adapter, env: dict, names: list[str] | None = None) -> list[Reading]
   fn verdict(metric: Metric, before: Reading | None, after: Reading) -> str
+  fn outcome(verdicts: dict[str, str], named: list[str]) -> str
   fn table(readings: list[Reading], adapter: Adapter) -> str
   class Reading
 
@@ -132,6 +145,10 @@
 
 [tests/test_adapter.py]
   fn test_loads_with_defaults(app)
+  fn test_session_settings_and_flags_over_them(app, monkeypatch)
+  fn __init__(self, adapter, **kw)
+  fn run(self)
+  fn test_session_cutoff_must_not_be_negative(app)
   fn test_every_problem_is_listed_at_once(tmp_path)
   fn test_no_metric_is_a_problem(tmp_path)
   fn test_missing_adapter(tmp_path)
@@ -157,10 +174,21 @@
   fn start(adapter, cycle, since, task, **kwargs)
   fn runner(app, start, auto="true", deploy="true", answer="y")
   fn test_one_cycle_fixes_and_judges(tmp_path, monkeypatch)
-  fn test_declined_deploy_is_not_judged(tmp_path, monkeypatch)
+  fn fake_ccloop(tmp_path, monkeypatch)
+  fn test_declined_deploy_stops_the_loop_until_resolved(tmp_path, monkeypatch)
+  fn test_headless_refuses_an_unresolved_change(tmp_path, monkeypatch)
+  fn test_failed_test_stops_the_loop(tmp_path, monkeypatch)
+  fn two_metric_app(tmp_path, goals, goals_min_n=1)
+  fn test_an_unnamed_metric_that_gets_worse_regresses_the_cycle(tmp_path, monkeypatch)
+  fn test_an_unnamed_metric_short_of_min_n_is_too_few_not_waited_on(tmp_path, monkeypatch)
+  fn test_files_changed_are_checked_against_the_report(tmp_path, monkeypatch)
+  fn start(adapter, cycle, since, task, **kwargs)
+  fn test_files_changed_with_no_report_leave_the_cycle_unresolved(tmp_path, monkeypatch)
   fn test_no_change_and_no_report(tmp_path, monkeypatch)
   fn test_app_test_output_goes_to_its_log_not_the_terminal(app, capsys)
   fn test_pending_change_is_judged_first(tmp_path, monkeypatch)
+  fn test_outcome()
+  fn test_snapshot_sees_only_what_the_session_may_change(app)
 
 [tests/test_metrics.py]
   fn test_parse(out, expected)

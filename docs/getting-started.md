@@ -95,13 +95,36 @@ ccimprove [myapp] cycle 4: evidence in; starting the cycle session
 then the cycle session opens in the same terminal: an interactive Claude Code
 session (under ccloop) you can watch and type into. It ends by itself when its
 report is accepted. ccimprove then runs the test, deploys (asking first unless
-`auto = true`), waits for fresh evidence and prints the verdict:
+`auto = true`), waits for fresh evidence and prints the verdict on every
+metric, the ones the report named first:
 
 ```
-ccimprove [myapp] cycle 4 judged: errors_per_hour 1.8 -> 0.6 better
+ccimprove [myapp] cycle 4 judged improved: errors_per_hour 1.8 -> 0.6 better; not named: latency_ms 210 -> 205 flat
 ```
 
-and starts the next cycle.
+and starts the next cycle. If any metric got worse, named or not, the cycle
+is `regressed` and the loop stops:
+
+```
+ccimprove [myapp] cycle 4 judged regressed: errors_per_hour 1.8 -> 0.6 better; not named: orders_per_hour 30 -> 12 worse
+ccimprove [myapp] cycle 4 is unresolved: its change is live and made a metric worse: orders_per_hour
+ccimprove [myapp] stopping: no cycle starts on top of an unresolved change. ...
+```
+
+It stops the same way when the app's test fails or a deploy is declined or
+fails: the change is in the tree, not live. ccimprove reverts nothing. Back the
+change out your app's way, fix it, or keep it; the next `ccimprove run` asks
+`Has cycle 4's change been reverted, fixed or kept on purpose? [y/N]` before
+it starts another cycle. See "Unresolved changes" in `docs/adapter.md`.
+
+A session that proves no cause changes nothing;
+then there is nothing to test, deploy or judge:
+
+```
+ccimprove [myapp] cycle 5: no change. <the report's cause: why none was proven>
+```
+
+and the next cycle waits for new evidence.
 
 **Stopping.** Ctrl-C while ccimprove is waiting or measuring stops it. Inside
 the session, Ctrl-C goes to Claude Code; to end the session answer `n` at
@@ -116,12 +139,23 @@ loops changing one tree make every verdict meaningless.
 
 **No terminal.** `run --headless` runs cycle sessions without one (for testing
 an adapter, or a machine with nobody at it). With `[deploy].auto = false` there
-is no one to ask, so changes are made and tested but not deployed.
+is no one to ask, so changes are made and tested but not deployed, and the
+loop stops there; an unresolved change has to be answered for in a terminal.
+
+**Exit codes.** 0: `--once` or `--max-cycles` done. 1: stopped on an
+unresolved change, or a session ended with no report. 2: the adapter or the
+setup is not usable. 130: stopped by you.
 
 ## What a cycle session can and cannot do
 
 It may edit only `[change].may_change`, never `never_touch` or `.ccimprove/`;
-other edits are refused. It makes one change per cycle, runs the app's test,
-and must send a report to end the cycle. A cause it finds outside what it may
-edit goes in the report's `upstream` field. See `docs/adapter.md` for the
-report format.
+other edits are refused. Before choosing a hypothesis it searches the earlier
+cycles in `.ccimprove/ledger.jsonl`, so it does not retry what already failed.
+It makes at most one change per cycle, and none when the evidence proves no
+cause; it runs the app's test, and must send a report to end the cycle. A
+cause it finds outside what it may edit goes in the report's `upstream` field.
+
+It does not decide how its change is judged: every metric is judged, not only
+those its report names, and the files that actually changed are compared with
+the files its report lists. See `docs/adapter.md` for the report format, the
+verdicts and that check.

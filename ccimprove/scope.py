@@ -9,8 +9,9 @@ refuses one whose file is:
 It fails closed: an adapter it cannot read refuses every edit.
 
 A shell command that writes files (`sed -i`, a redirect) is not a tool call this
-hook sees; the cycle prompt forbids that, and the app's test and the report's
-file list are what catch it.
+hook sees; the cycle prompt forbids that. Inside `may_change`, `changes` catches
+it after the session (a file changed that the report does not list); outside
+`may_change` nothing does: this is a guard, not a sandbox.
 """
 from __future__ import annotations
 

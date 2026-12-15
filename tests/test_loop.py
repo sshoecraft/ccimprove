@@ -89,16 +89,126 @@ def test_one_cycle_fixes_and_judges(tmp_path, monkeypatch):
     assert not (app / ".ccimprove" / "run.lock").exists()
 
 
-def test_declined_deploy_is_not_judged(tmp_path, monkeypatch):
-    app = make_app(tmp_path / "app", ADAPTER.format(deploy="true", auto="false"))
+def fake_ccloop(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     (tmp_path / "ccloop").write_text("#!/bin/sh\n")
     (tmp_path / "ccloop").chmod(0o755)
-    r, _ = runner(app, fake_session(), answer="n")
-    assert r.run() == 0
+
+
+def test_declined_deploy_stops_the_loop_until_resolved(tmp_path, monkeypatch):
+    app = make_app(tmp_path / "app", ADAPTER.format(deploy="true", auto="false"))
+    fake_ccloop(tmp_path, monkeypatch)
+    r, lines = runner(app, fake_session(), answer="n")
+    r.once = False
+    assert r.run() == 1
     led = Ledger(app / ".ccimprove")
-    assert led.cycles()[0]["status"] == "deploy-declined"
+    assert [c["status"] for c in led.cycles()] == ["deploy-declined"]
     assert led.pending() is None and led.verdict(1) is None
+    assert led.unresolved()[0]["cycle"] == 1
+    assert any("stopping: no cycle starts on top of an unresolved change" in line for line in lines)
+
+    # The next run asks first; "no" starts nothing.
+    r, lines = runner(app, fake_session(changed=False), answer="n")
+    assert r.run() == 1
+    assert len(led.cycles()) == 1 and led.unresolved()
+    assert any("cycle 1 left its change unresolved" in line for line in lines)
+
+    # "yes" is recorded, and the next cycle runs.
+    r, _ = runner(app, fake_session(changed=False), answer="y")
+    assert r.run() == 0
+    assert [e["cycle"] for e in led.entries() if e["kind"] == "resolved"] == [1]
+    assert [c["status"] for c in led.cycles()] == ["deploy-declined", "no-change"]
+    assert led.unresolved() is None
+
+
+def test_headless_refuses_an_unresolved_change(tmp_path, monkeypatch):
+    app = make_app(tmp_path / "app", ADAPTER.format(deploy="true", auto="true"))
+    fake_ccloop(tmp_path, monkeypatch)
+    Ledger(app / ".ccimprove").append({"kind": "cycle", "cycle": 1, "status": "tests-failed"})
+    lines = []
+    r = Runner(load(app), headless=True, once=True, say=lines.append, start_session=fake_session())
+    assert r.run() == 1
+    assert len(Ledger(app / ".ccimprove").cycles()) == 1
+    assert any("no terminal to ask on" in line for line in lines)
+
+
+def test_failed_test_stops_the_loop(tmp_path, monkeypatch):
+    app = make_app(tmp_path / "app", ADAPTER.format(deploy="true", auto="true").replace(
+        'test = "test -f src/fixed"', 'test = "false"'))
+    fake_ccloop(tmp_path, monkeypatch)
+    r, _ = runner(app, fake_session())
+    r.once = False
+    assert r.run() == 1
+    assert [c["status"] for c in Ledger(app / ".ccimprove").cycles()] == ["tests-failed"]
+
+
+TWO_METRICS = ADAPTER + """
+[[metric]]
+name = "goals"
+command = '''{goals}'''
+better = "higher"
+min_n = {goals_min_n}
+"""
+
+
+def two_metric_app(tmp_path, goals, goals_min_n=1):
+    return make_app(tmp_path / "app", TWO_METRICS.format(deploy="true", auto="true", goals=goals,
+                                                         goals_min_n=goals_min_n))
+
+
+def test_an_unnamed_metric_that_gets_worse_regresses_the_cycle(tmp_path, monkeypatch):
+    # The session names only `faults`; `goals` falls when the change is made.
+    goals = ("if [ -f src/fixed ]; then echo '{\"value\": 1, \"n\": 4}'; "
+             "else echo '{\"value\": 9, \"n\": 4}'; fi")
+    app = two_metric_app(tmp_path, goals)
+    fake_ccloop(tmp_path, monkeypatch)
+    r, lines = runner(app, fake_session())
+    r.once = False
+    assert r.run() == 1
+    led = Ledger(app / ".ccimprove")
+    v = led.verdict(1)
+    assert v["verdicts"] == {"faults": "better", "goals": "worse"}
+    assert v["outcome"] == "regressed" and v["regressions"] == ["goals"] and v["named"] == ["faults"]
+    assert led.unresolved()[0]["cycle"] == 1
+    assert any("judged regressed" in line and "not named: goals 9 -> 1 worse" in line for line in lines)
+
+
+def test_an_unnamed_metric_short_of_min_n_is_too_few_not_waited_on(tmp_path, monkeypatch):
+    app = two_metric_app(tmp_path, "echo '{\"value\": 5, \"n\": 1}'", goals_min_n=10)
+    fake_ccloop(tmp_path, monkeypatch)
+    r, _ = runner(app, fake_session())
+    assert r.run() == 0
+    v = Ledger(app / ".ccimprove").verdict(1)
+    assert v["verdicts"] == {"faults": "better", "goals": "too-few"} and v["outcome"] == "improved"
+
+
+def test_files_changed_are_checked_against_the_report(tmp_path, monkeypatch):
+    app = make_app(tmp_path / "app", ADAPTER.format(deploy="true", auto="true"))
+    fake_ccloop(tmp_path, monkeypatch)
+    (app / "src" / "owner.py").write_text("the owner's edit, made before the cycle\n")
+    inner = fake_session()
+
+    def start(adapter, cycle, since, task, **kwargs):
+        (adapter.root / "src" / "extra.py").write_text("not in the report\n")
+        (adapter.root / "notes.txt").write_text("outside may_change: not watched\n")
+        return inner(adapter, cycle, since, task, **kwargs)
+
+    r, lines = runner(app, start)
+    assert r.run() == 0
+    cycle = Ledger(app / ".ccimprove").cycles()[0]
+    assert cycle["files_changed"] == ["src/extra.py", "src/fixed"]
+    assert cycle["files_unreported"] == ["src/extra.py"]
+    assert any("the report does not list: src/extra.py" in line for line in lines)
+
+
+def test_files_changed_with_no_report_leave_the_cycle_unresolved(tmp_path, monkeypatch):
+    app = make_app(tmp_path / "app", ADAPTER.format(deploy="true", auto="true"))
+    fake_ccloop(tmp_path, monkeypatch)
+    r, lines = runner(app, fake_session(send=False))
+    assert r.run() == 1
+    led = Ledger(app / ".ccimprove")
+    assert led.cycles()[0]["status"] == "no-report" and led.cycles()[0]["files_changed"] == ["src/fixed"]
+    assert "src/fixed" in led.unresolved()[1]
 
 
 def test_no_change_and_no_report(tmp_path, monkeypatch):
@@ -143,5 +253,35 @@ def test_pending_change_is_judged_first(tmp_path, monkeypatch):
         "report": {"metrics": ["faults"]}, "deploy": {"status": "deployed", "at": "2026-12-14T00:00:00+00:00"}})
     r, lines = runner(app, fake_session(changed=False))
     assert r.run() == 0
-    assert Ledger(app / ".ccimprove").verdict(1)["verdicts"] == {"faults": "better"}
+    v = Ledger(app / ".ccimprove").verdict(1)
+    assert v["verdicts"] == {"faults": "better"} and v["outcome"] == "improved"
     assert any("judging it first" in line for line in lines)
+
+
+def test_outcome():
+    from ccimprove.metrics import outcome
+    assert outcome({"a": "better", "b": "worse"}, ["a"]) == "regressed"
+    assert outcome({"a": "better", "b": "flat"}, ["a"]) == "improved"
+    assert outcome({"a": "flat", "b": "better"}, ["a"]) == "flat"
+    assert outcome({"a": "failed", "b": "flat"}, ["a"]) == "inconclusive"
+    assert outcome({"a": "flat", "b": "too-few"}, ["a"]) == "flat"
+
+
+def test_snapshot_sees_only_what_the_session_may_change(app):
+    from ccimprove import changes
+    a = load(app)
+    (app / "src" / "a.py").write_text("1")
+    (app / "src" / "secret.py").write_text("never_touch")
+    (app / "src" / "__pycache__").mkdir()
+    (app / "src" / "__pycache__" / "a.pyc").write_text("x")
+    (app / "other.py").write_text("outside")
+    (app / "CHANGELOG.md").write_text("log")
+    before = changes.snapshot(a)
+    shown = sorted(changes.shown(p, app) for p in before)
+    assert shown == ["CHANGELOG.md", "src/a.py"]
+    (app / "src" / "a.py").write_text("22")
+    (app / "src" / "new.py").write_text("n")
+    (app / "CHANGELOG.md").unlink()
+    (app / "other.py").write_text("changed, but outside")
+    diff = [changes.shown(p, app) for p in changes.changed(before, changes.snapshot(a))]
+    assert diff == ["CHANGELOG.md", "src/a.py", "src/new.py"]

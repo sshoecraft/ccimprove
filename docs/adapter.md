@@ -7,8 +7,9 @@ The app writes them; ccimprove only reads them. Everything ccimprove does to
 an app goes through this file.
 
 One adapter per app. An app that builds on a shared base project (two apps on
-one common library, say) has its own adapter; the base has none. Whether a cycle may change the base is the app's choice, made by
-listing the base's paths in `[change].may_change`.
+one common library, say) has its own adapter; the base has none. Whether a
+cycle may change the base is the app's choice, made by listing the base's
+paths in `[change].may_change`.
 
 ## What ccimprove does, and what the app supplies
 
@@ -17,13 +18,22 @@ listing the base's paths in `[change].may_change`.
 1. measure the app's metrics;
 2. wait for evidence (the app's `wait` command);
 3. start one Claude Code session (ccloop, interactive in the terminal) that
-   reads the evidence, proves a cause, makes one change, runs the app's test
-   and sends a report;
-4. run the app's test again;
-5. deploy (the app's `deploy` command, asked first unless `auto = true`);
-6. wait for fresh evidence and measure again until each metric the change
-   named has `min_n` samples since it went live; record better, worse or flat;
-7. append everything to `.ccimprove/ledger.jsonl`.
+   reads the evidence and the earlier cycles in the ledger, proves a cause,
+   makes one change, runs the app's test and sends a report. If it proves no
+   cause it changes nothing and its report says why; the cycle is recorded
+   `no-change` and the next one waits for new evidence (steps 5 to 7 are
+   skipped);
+4. compare the files that changed during the session with the report's
+   `files` (see "What a cycle actually changed");
+5. run the app's test again;
+6. deploy (the app's `deploy` command, asked first unless `auto = true`);
+7. wait for fresh evidence and measure every metric again until each metric
+   the change named has `min_n` samples since it went live; judge every
+   metric, named or not, and the cycle's outcome (see "Verdicts");
+8. append everything to `.ccimprove/ledger.jsonl`;
+9. stop, if the change is unresolved: it failed the test, was not deployed,
+   regressed a metric, or files changed with no report of a change (see
+   "Unresolved changes"). Otherwise, the next cycle.
 
 The app supplies only what ccimprove cannot know: how to wait for evidence, how
 to measure, what may be changed, how to test, how to deploy, and its own rules
@@ -78,7 +88,8 @@ for `.ccimprove/**` and every `never_touch` glob. An edit is refused when its
 file is in `.ccimprove/`, matches `never_touch`, or matches no `may_change`
 glob. The hook fails closed: if it cannot read the adapter it refuses every
 edit. A shell command that writes files is not seen by the hook; the session
-is told never to do that.
+is told never to do that, and a file it changes that way inside `may_change`
+is caught afterwards (see "What a cycle actually changed").
 
 ## `[evidence]`
 
@@ -131,11 +142,42 @@ or a ratio** (deaths per hour, failures per 100 orders), never a total.
 orders). A change is judged on a metric only once `n` reaches `min_n` since it
 went live, so set `min_n` to the smallest sample you would trust.
 
-**Verdicts**, per metric named in the report, comparing the reading after the
-change with the one taken before the cycle: `better`, `worse`, `flat` (moved
-less than `noise`), `too-few` (n < min_n; only seen if verification is
-interrupted), `no-baseline` (the before reading failed), `failed` (the after
-reading failed).
+### Verdicts
+
+After a change goes live, **every** metric in the adapter is measured and
+judged, not only those the report names. The session names the metrics its
+change should move; it does not choose what judges the change. A change that
+cuts deaths by avoiding every fight is caught by the goals metric it did not
+name.
+
+The report's named metrics are what verification waits on: `run` keeps
+waiting for evidence until each of them has `min_n` samples since the change
+went live. The others are judged as they stand at that moment.
+
+Each metric gets one verdict, comparing the reading after the change with the
+one taken before the cycle:
+
+| verdict | when |
+|---|---|
+| `better`, `worse` | it moved by at least `noise`, in or against its `better` direction |
+| `flat` | it moved by less than `noise` |
+| `too-few` | `n` < `min_n`: not enough evidence yet, so no judgment. Normal for an unnamed metric that samples slowly; for a named one, only if verification was interrupted |
+| `no-baseline` | the reading before the cycle failed |
+| `failed` | the reading after the change failed |
+
+The cycle gets one **outcome** from those:
+
+| outcome | when |
+|---|---|
+| `regressed` | any metric, named or not, is `worse` |
+| `improved` | none is worse and a named one is `better` |
+| `inconclusive` | none is worse or better and a named one is `too-few`, `no-baseline` or `failed` |
+| `flat` | otherwise |
+
+`regressed` leaves the change unresolved and stops the loop (see "Unresolved
+changes"). A difference beyond `noise` with `n` ≥ `min_n` is a measured
+difference, not a statistically established one; set `noise` and `min_n` to
+what you would trust for that metric (design, Open 1).
 
 ## `[deploy]`
 
@@ -146,7 +188,9 @@ reading failed).
 
 A declined deploy leaves the change in the tree and records it as
 `deploy-declined`; it is not judged. Under `run --headless` there is no one to
-ask, so with `auto = false` the change is recorded `deploy-waiting`.
+ask, so with `auto = false` the change is recorded `deploy-waiting`. A deploy
+command that exits non-zero is `deploy-failed`. All three leave the change
+unresolved and stop the loop.
 
 ## `[session]`
 
@@ -177,22 +221,77 @@ EOF
 | `changed` | bool | always | whether this cycle changed files |
 | `cause` | string | always | what the evidence showed and the cause found, or why none was found |
 | `change` | string | when changed | what was changed and why it addresses the cause |
-| `files` | list of strings | when changed | every file the change touched |
+| `files` | list of strings | when changed | every file the change touched, relative to the app root or absolute; checked against what actually changed |
 | `tests` | string | when changed | the tests run and their result |
-| `metrics` | list of metric names | when changed | the adapter's metrics this change should move; only these are judged |
+| `metrics` | list of metric names | when changed | the adapter's metrics this change should move: what verification waits on. Every metric is judged regardless |
 | `upstream` | string | no | a cause found outside `may_change`, with its evidence, for whoever owns that code |
 | `next` | string | no | the open hypothesis for the next cycle |
+
+`"changed": false` is a valid report, not a failure: the session found no
+cause the evidence proves, or none worth changing, or one outside
+`may_change` (then in `upstream`). Its `cause` says which. Nothing is tested
+or deployed; the cycle is recorded `no-change`.
 
 A refused report prints every problem and writes nothing; the session fixes it
 and sends it again. An accepted one is stored as
 `.ccimprove/cycles/<n>/report.json` and ends the session.
+
+## What a cycle actually changed
+
+The report's `files` is the session's claim; ccimprove checks it. Just before
+the session starts, it records the size and modification time of every file
+the session may change (`may_change`, less `never_touch`, skipping `.git`,
+`.ccimprove`, `.ccloop` and caches such as `__pycache__` and `node_modules`).
+When the session ends it records them again. The files that differ are what
+changed during the session, so edits the owner made before the cycle are not
+counted. ccimprove reads the tree for this and writes nothing; it does not use
+git, and an app need not.
+
+The cycle's ledger entry holds `files_changed` (what changed) and
+`files_unreported` (what changed but the report does not list), and `run`
+prints the unreported ones. Files that changed in a cycle whose session sent
+no report, or reported no change, leave the cycle unresolved.
+
+Its limits: anything else that writes inside `may_change` while the session
+runs (the app itself, the session's own test runs writing output there) shows
+as changed too, so unreported files are recorded and shown, not refused; and a
+file outside `may_change` is not watched at all. Keep generated output out of
+`may_change`. Isolation (a sandbox or a separate worktree) is not provided:
+the scope hook and this check are guards for an owner at the terminal, not a
+security boundary.
+
+## Unresolved changes
+
+`run` never starts a cycle on top of a change it could not judge cleanly. A
+cycle leaves its change **unresolved** when:
+
+- the app's test failed (`tests-failed`), or the deploy was declined, waiting
+  or failed (`deploy-declined`, `deploy-waiting`, `deploy-failed`): the
+  change is in the tree and not live;
+- its outcome is `regressed`: the change is live and made a metric worse;
+- files changed during a session that sent no report (`no-report`,
+  `stopped`) or reported `"changed": false`.
+
+`run` prints why and stops (exit 1). ccimprove does not revert anything: how a
+change is backed out is the app's business (git, a redeploy, a manual edit),
+and the tree may hold the owner's own work. Revert it, fix it or keep it on
+purpose; the next `ccimprove run` shows the unresolved cycle and asks:
+
+```
+Has cycle 7's change been reverted, fixed or kept on purpose? [y/N]
+```
+
+`y` records a `resolved` entry in the ledger and the loop goes on; the next
+session is told the owner resolved it and to check the tree before building on
+it. Anything else stops again. Under `--headless` there is no one to ask, so
+`run` refuses until it has been answered in a terminal.
 
 ## Files ccimprove keeps in `.ccimprove/`
 
 | file | what |
 |---|---|
 | `adapter.toml`, `cycle.md` | the app's; commit them |
-| `ledger.jsonl` | every measurement, outage, cycle and verdict, one JSON object per line, append-only; the only state `run` keeps |
+| `ledger.jsonl` | every measurement, outage, cycle, verdict and resolution, one JSON object per line, append-only; the only state `run` keeps, and the history each cycle session searches before choosing a hypothesis |
 | `cycles/<n>/report.json` | each cycle's report |
 | `cycles/<n>/test.log` | the output of the app's test, run after that cycle's report |
 | `run.lock` | held while `run` runs (one `run` per app tree); a lock left by a dead process is taken over |

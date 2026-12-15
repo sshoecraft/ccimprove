@@ -14,10 +14,10 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 
+from . import changes, evidence, metrics, report, session
 from . import deploy as deploying
-from . import evidence, metrics, report, session
 from .adapter import Adapter, command_env
-from .ledger import AWAITING, Ledger, Lock, now
+from .ledger import AWAITING, REGRESSED, Ledger, Lock, unresolved_reason
 
 FIRST_WINDOW = timedelta(hours=24)
 DIGEST_HEAD = 600
@@ -52,9 +52,16 @@ def last_cycle_text(ledger: Ledger) -> str:
         text.append(f"Change: {rep['change']}")
     if rep.get("next"):
         text.append(f"Next, as it left it: {rep['next']}")
+    if last.get("files_changed"):
+        text.append("Files that changed during it: " + ", ".join(last["files_changed"]))
     v = ledger.verdict(last.get("cycle"))
     if v:
-        text.append("Verdict: " + ", ".join(f"{k} {x}" for k, x in (v.get("verdicts") or {}).items()))
+        head = f"Verdict: {v['outcome']}: " if v.get("outcome") else "Verdict: "
+        text.append(head + ", ".join(f"{k} {x}" for k, x in (v.get("verdicts") or {}).items()))
+    resolved = [e for e in ledger.entries() if e.get("kind") == "resolved" and e.get("cycle") == last.get("cycle")]
+    if resolved:
+        text.append(f"The owner has since resolved it ({resolved[-1].get('reason', '')}): check the tree "
+                    "for whether the change was kept, fixed or reverted before building on it.")
     return "\n".join(text)
 
 
@@ -98,6 +105,8 @@ If it is refused, it prints every problem: fix them and send it again.
 ## The last cycle
 
 {last_cycle_text(ledger)}
+
+Every earlier cycle: `{ledger.path}` (step 2).
 
 ## Metrics now (since {since})
 
@@ -146,35 +155,44 @@ class Runner:
                             "metrics": readings_dict(readings)})
         return readings
 
-    def verify(self, entry: dict) -> str:
-        """Wait and re-measure until every metric the change named has min_n samples
-        since it went live; record the verdicts. Returns the last digest, which is
-        fresh evidence for the next cycle."""
+    def verify(self, entry: dict) -> tuple[str, str]:
+        """Wait and re-measure every metric until each one the change named has
+        min_n samples since it went live; then judge every metric, named or not,
+        and record the verdicts and the cycle's outcome. A metric the change did
+        not name is judged too, because the session does not choose what judges
+        its change; one still short of its min_n is `too-few`, not a verdict.
+        Returns (outcome, the last digest: fresh evidence for the next cycle)."""
         cycle = entry["cycle"]
         since = entry["deploy"]["at"]
-        names = entry["report"]["metrics"]
+        named = [n for n in entry["report"]["metrics"] if self.adapter.metric(n)]
         before = {k: metrics.Reading.from_dict(k, v) for k, v in (entry.get("before") or {}).items()}
         while True:
             digest = self.wait(cycle, since)
-            after = self.measure(cycle, since, names)
+            after = [r for r in self.measure(cycle, since) if self.adapter.metric(r.name)]
             short = [r for r in after
-                     if not r.error and r.n < self.adapter.metric(r.name).min_n]
+                     if r.name in named and not r.error and r.n < self.adapter.metric(r.name).min_n]
             if short:
                 self.line("judging cycle %d needs more evidence: %s" % (cycle, ", ".join(
                     f"{r.name} {r.n}/{self.adapter.metric(r.name).min_n}" for r in short)))
                 continue
             verdicts = {r.name: metrics.verdict(self.adapter.metric(r.name), before.get(r.name), r)
                         for r in after}
-            self.ledger.append({"kind": "verdict", "cycle": cycle, "since": since,
-                                "after": readings_dict(after), "verdicts": verdicts})
-            parts = []
+            result = metrics.outcome(verdicts, named)
+            regressions = [k for k, v in verdicts.items() if v == "worse"]
+            self.ledger.append({"kind": "verdict", "cycle": cycle, "since": since, "named": named,
+                                "after": readings_dict(after), "verdicts": verdicts,
+                                "outcome": result, "regressions": regressions})
+            parts = {True: [], False: []}
             for r in after:
                 b = before.get(r.name)
                 was = f"{b.value:.4g}" if b and not b.error else "?"
                 is_now = f"{r.value:.4g}" if not r.error else "error"
-                parts.append(f"{r.name} {was} -> {is_now} {verdicts[r.name]}")
-            self.line(f"cycle {cycle} judged: " + "; ".join(parts))
-            return digest
+                parts[r.name in named].append(f"{r.name} {was} -> {is_now} {verdicts[r.name]}")
+            text = f"cycle {cycle} judged {result}: " + "; ".join(parts[True])
+            if parts[False]:
+                text += "; not named: " + "; ".join(parts[False])
+            self.line(text)
+            return result, digest
 
     def cycle(self, digest: str | None) -> tuple[str, str | None]:
         """One cycle. Returns (status, digest for the next cycle or None)."""
@@ -187,25 +205,32 @@ class Runner:
             digest = self.wait(n, since)
         self.line(f"cycle {n}: evidence in; starting the cycle session")
         task = build_task(self.adapter, self.ledger, n, since, before, digest)
+        files_before = changes.snapshot(self.adapter)
         run = self.start_session(self.adapter, n, since, task, headless=self.headless,
                                  model=self.model, effort=self.effort, cutoff=self.cutoff)
+        actual = changes.changed(files_before, changes.snapshot(self.adapter))
         entry = {"kind": "cycle", "cycle": n, "run": run.folder.name if run.folder else None,
                  "evidence": digest[:DIGEST_HEAD], "before": readings_dict(before)}
         rep = report.load_report(self.adapter.root, n)
+        reported = rep.get("files") or [] if rep and rep.get("changed") else []
+        entry.update(changes.compare(actual, reported, self.adapter.root))
         if rep is None:
             entry["status"] = "stopped" if run.stopped_by_user else "no-report"
             entry["ccloop_exit"] = run.returncode
             self.ledger.append(entry)
             self.line(f"cycle {n}: the session ended (ccloop exit {run.returncode}) without an accepted report")
+            self.say_files(n, entry)
             return entry["status"], None
         entry["report"] = rep
         if not rep.get("changed"):
             entry["status"] = "no-change"
             self.ledger.append(entry)
             self.line(f"cycle {n}: no change. {rep.get('cause', '')}")
+            self.say_files(n, entry)
             return "no-change", None
         env = command_env(self.adapter, since, n)
         self.line(f"cycle {n}: changed {', '.join(rep.get('files', []))}")
+        self.say_files(n, entry)
         log = report.report_path(self.adapter.root, n).parent / "test.log"
         if self.adapter.test:
             self.line(f"cycle {n}: running the app's test to check the report's claim (output: {log})")
@@ -225,7 +250,41 @@ class Runner:
             self.line(f"cycle {n}: not deployed ({entry['deploy']['status']}); the change is left in the tree")
             return entry["status"], None
         self.line(f"cycle {n}: live at {entry['deploy']['at']}; judging it on fresh evidence")
-        return AWAITING, self.verify(entry)
+        result, digest = self.verify(entry)
+        return (REGRESSED if result == REGRESSED else AWAITING), digest
+
+    def say_files(self, n: int, entry: dict) -> None:
+        """Name files that changed during the session but are not in its report."""
+        if entry.get("files_unreported"):
+            self.line(f"cycle {n}: files changed during the session that the report does not list: "
+                      + ", ".join(entry["files_unreported"]))
+
+    def stop_unresolved(self, entry: dict, reason: str) -> None:
+        self.line(f"cycle {entry.get('cycle')} is unresolved: {reason}")
+        self.line("stopping: no cycle starts on top of an unresolved change. Revert it, fix it or "
+                  "keep it, then `ccimprove run` asks whether it is resolved.")
+
+    def resolve(self) -> bool:
+        """At start: if the newest cycle left its change unresolved, ask the owner
+        whether it has been dealt with. True: go on. False: stop."""
+        open_item = self.ledger.unresolved()
+        if not open_item:
+            return True
+        entry, reason = open_item
+        n = entry.get("cycle")
+        self.line(f"cycle {n} left its change unresolved: {reason}")
+        rep = entry.get("report") or {}
+        if rep.get("change"):
+            self.line(f"cycle {n}'s change: {rep['change']}")
+        if not self.interactive:
+            self.line("no terminal to ask on: resolve it, then run `ccimprove run` in a terminal once")
+            return False
+        answer = self.ask(f"Has cycle {n}'s change been reverted, fixed or kept on purpose? [y/N] ")
+        if answer.strip().lower() not in ("y", "yes"):
+            self.line("stopping: deal with it first, then run `ccimprove run` again")
+            return False
+        self.ledger.append({"kind": "resolved", "cycle": n, "reason": reason})
+        return True
 
     def run(self) -> int:
         if not self.adapter.wait:
@@ -245,11 +304,20 @@ class Runner:
             pending = self.ledger.pending()
             if pending:
                 self.line(f"cycle {pending['cycle']}'s change is live and not yet judged; judging it first")
-                digest = self.verify(pending)
+                result, digest = self.verify(pending)
+                if result == REGRESSED:
+                    self.stop_unresolved(pending, unresolved_reason(pending, self.ledger.verdict(pending["cycle"])))
+                    return 1
+            if not self.resolve():
+                return 1
             done = 0
             while True:
                 status, digest = self.cycle(digest)
                 done += 1
+                open_item = self.ledger.unresolved()
+                if open_item:
+                    self.stop_unresolved(*open_item)
+                    return 130 if status == "stopped" else 1
                 if status in ("stopped", "no-report"):
                     return 130 if status == "stopped" else 1
                 if self.once or (self.max_cycles and done >= self.max_cycles):

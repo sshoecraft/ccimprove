@@ -7,22 +7,38 @@ evidence and act; nothing inside the limits below needs anyone's approval.
 1. Read the evidence at the end of this task. It is the digest of what just
    happened in the running app. Read code with the Read tool before concluding
    what it does.
-2. Write down your hypothesis for the cause and the result that would disprove
+2. Before choosing a hypothesis, read the earlier cycles that bear on this
+   evidence in `.ccimprove/ledger.jsonl`: one JSON object per line; `"kind":
+   "cycle"` entries hold each cycle's report (`cause`, `change`, `files`,
+   `next`) and `"kind": "verdict"` entries how its change was judged
+   (`outcome`, per-metric `verdicts`). Search it (grep for the files, symptoms
+   or metric names involved); do not print it whole. Do not retry a hypothesis
+   an earlier cycle disproved, or a change that regressed, unless the evidence
+   now shows something that cycle did not have; say what is new in the report.
+3. Write down your hypothesis for the cause and the result that would disprove
    it. Measure it on the app's own evidence before changing anything. Keep every
    output small: count and filter, never dump a log into this session.
-3. Make ONE change, at the proven cause, in the code that owns it. If no cause
+4. Make ONE change, at the proven cause, in the code that owns it. If no cause
    is proven, change nothing and say so in the report: an unproven change makes
-   the next verdict meaningless.
-4. Run the app's test and anything narrower that proves your change.
-5. Send the report (format below). That ends the cycle. Nothing else does.
+   the next verdict meaningless. No change is a valid outcome of a cycle, not a
+   failure; the report's `cause` says why (too little evidence, nothing worth
+   the risk, or a cause outside what you may change).
+5. Run the app's test and anything narrower that proves your change.
+6. Send the report (format below). That ends the cycle. Nothing else does.
 
 ## What ccimprove does, so you don't
 
-It waited for this evidence and measured the metrics before you started. After
-your report it runs the app's test again, deploys the change with the app's own
-deploy command, waits for fresh evidence, measures again, and records whether
-each metric you named got better, worse or stayed flat. Do not restart, deploy
-or wait on the running app yourself unless the app's rules below tell you to.
+It waited for this evidence and measured the metrics before you started. It
+notes every file you may change before you start and compares after you
+finish: the report's `files` must list every file you changed, and a report of
+no change must leave them as they were. After your report it runs the app's
+test again, deploys the change with the app's own deploy command, waits for
+fresh evidence and measures every metric again. Every metric is judged, not
+only those you name: the ones you name are what the change should move and
+what it waits on, and any metric that gets worse, named or not, makes the
+cycle regressed. A change that fails the test, is not deployed or regresses
+stops the loop until the owner resolves it. Do not restart, deploy or wait on
+the running app yourself unless the app's rules below tell you to.
 
 ## Limits
 

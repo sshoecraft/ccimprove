@@ -97,6 +97,26 @@ def verdict(metric: Metric, before: Reading | None, after: Reading) -> str:
     return "better" if improved else "worse"
 
 
+UNKNOWN = ("too-few", "no-baseline", "failed")
+
+
+def outcome(verdicts: dict[str, str], named: list[str]) -> str:
+    """The cycle's outcome from every metric's verdict. The session named the
+    metrics its change should move, but it does not choose what judges it: a
+    metric it did not name that got worse makes the cycle regressed all the same.
+
+    regressed: any metric worse; improved: none worse and a named one better;
+    inconclusive: none worse or better and a named one could not be judged;
+    flat: otherwise."""
+    if any(v == "worse" for v in verdicts.values()):
+        return "regressed"
+    if any(verdicts.get(n) == "better" for n in named):
+        return "improved"
+    if any(verdicts.get(n) in UNKNOWN for n in named):
+        return "inconclusive"
+    return "flat"
+
+
 def table(readings: list[Reading], adapter: Adapter) -> str:
     width = max([len(r.name) for r in readings] + [6])
     rows = [f"{'metric':{width}}  {'value':>12}  {'n':>6}  better"]
