@@ -56,6 +56,13 @@ SCHEMA = {
         "command": ("str", False, "", "shell command that puts a change live; empty = live as soon as it is made"),
         "auto": ("bool", False, False, "true: run it; false: show it and ask y/N first"),
     },
+    "session": {
+        "model": ("str", False, "", "model for cycle sessions, passed to ccloop; empty = ccloop's default"),
+        "effort": ("str", False, "", "effort for cycle sessions, passed to ccloop; empty = ccloop's default"),
+        "cutoff": ("int", False, None,
+                   "ccloop relay cutoff in thousands of tokens; 0 = relay only when the context window "
+                   "fills; absent = ccloop's default"),
+    },
 }
 
 ARRAYS = {"metric"}
@@ -94,6 +101,9 @@ class Adapter:
     metrics: list[Metric] = field(default_factory=list)
     deploy: str = ""
     deploy_auto: bool = False
+    model: str = ""
+    effort: str = ""
+    cutoff: int | None = None
 
     @property
     def folder(self) -> Path:
@@ -216,12 +226,16 @@ def load(root: Path) -> Adapter:
             problems.append("[evidence].ready: empty; `wait` could never report evidence")
     if not metrics:
         problems.append("[[metric]]: none; at least one is needed to judge a change")
+    cutoff = tables["session"]["cutoff"]
+    if type_ok("int", cutoff) and cutoff < 0:
+        problems.append("[session].cutoff: must be 0 or more")
 
     if problems:
         raise AdapterError(path, problems)
 
     app = tables["app"]
     deploy = tables["deploy"]
+    session = tables["session"]
     return Adapter(
         root=root,
         name=app["name"],
@@ -236,6 +250,9 @@ def load(root: Path) -> Adapter:
                         min_n=m["min_n"], timeout=m["timeout"]) for m in metrics],
         deploy=deploy["command"],
         deploy_auto=deploy["auto"],
+        model=session["model"],
+        effort=session["effort"],
+        cutoff=session["cutoff"],
     )
 
 

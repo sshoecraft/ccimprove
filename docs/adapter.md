@@ -148,6 +148,17 @@ A declined deploy leaves the change in the tree and records it as
 `deploy-declined`; it is not judged. Under `run --headless` there is no one to
 ask, so with `auto = false` the change is recorded `deploy-waiting`.
 
+## `[session]`
+
+How cycle sessions run. Each is passed to ccloop; `ccimprove run --model`,
+`--effort` and `--cutoff` override it for that run.
+
+| field | type | default | what it is |
+|---|---|---|---|
+| `model` | string | `""` | model for cycle sessions. Empty = ccloop's default |
+| `effort` | string | `""` | effort for cycle sessions. Empty = ccloop's default |
+| `cutoff` | integer ≥ 0 | absent | ccloop's relay cutoff, in thousands of tokens: when a session's context reaches it, ccloop relays to a fresh session that carries on the same cycle. `0` = relay only when the context window fills. Absent = ccloop's default (250) |
+
 ## The report a cycle session sends
 
 A cycle ends when its session pipes one JSON object to `ccimprove report` and

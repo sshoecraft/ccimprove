@@ -74,6 +74,16 @@ ccimprove run --cutoff 0       # ccloop relay cutoff, thousands of tokens
                                # without it, ccloop's default of 250)
 ```
 
+`--model`, `--effort` and `--cutoff` override the adapter's `[session]` for
+one run. To set them for every run, put them in the adapter:
+
+```toml
+[session]
+model = "opus"
+effort = "high"
+cutoff = 0
+```
+
 In the foreground of the terminal. Each cycle it prints where it is:
 
 ```

@@ -13,6 +13,39 @@ def test_loads_with_defaults(app):
     assert a.ready == [3] and a.again == [0]
     assert a.metrics[0].name == "errors" and a.metrics[0].min_n == 3 and a.metrics[0].timeout == 600
     assert a.deploy == "" and a.deploy_auto is False
+    assert a.model == "" and a.effort == "" and a.cutoff is None
+
+
+def test_session_settings_and_flags_over_them(app, monkeypatch):
+    from ccimprove import cli
+    adapter = app / ".ccimprove" / "adapter.toml"
+    adapter.write_text(adapter.read_text() + '\n[session]\nmodel = "opus"\neffort = "high"\ncutoff = 0\n')
+    a = load(app)
+    assert (a.model, a.effort, a.cutoff) == ("opus", "high", 0)
+
+    seen = {}
+
+    class Fake:
+        def __init__(self, adapter, **kw):
+            seen.update(kw)
+
+        def run(self):
+            return 0
+
+    monkeypatch.chdir(app)
+    monkeypatch.setattr(cli, "Runner", Fake)
+    assert cli.main(["run"]) == 0
+    assert (seen["model"], seen["effort"], seen["cutoff"]) == ("opus", "high", 0)
+    assert cli.main(["run", "--model", "sonnet", "--cutoff", "800"]) == 0
+    assert (seen["model"], seen["effort"], seen["cutoff"]) == ("sonnet", "high", 800)
+
+
+def test_session_cutoff_must_not_be_negative(app):
+    adapter = app / ".ccimprove" / "adapter.toml"
+    adapter.write_text(adapter.read_text() + "\n[session]\ncutoff = -1\n")
+    with pytest.raises(AdapterError) as exc:
+        load(app)
+    assert "[session].cutoff: must be 0 or more" in exc.value.problems
 
 
 def test_every_problem_is_listed_at_once(tmp_path):

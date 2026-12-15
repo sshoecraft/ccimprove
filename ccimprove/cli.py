@@ -31,9 +31,12 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--max-cycles", type=int, default=0, help="stop after N cycles (0 = never)")
     r.add_argument("--headless", action="store_true",
                    help="run cycle sessions headless, with no terminal (deploys with auto = false wait)")
-    r.add_argument("--model", default="", help="model for cycle sessions (passed to ccloop)")
-    r.add_argument("--effort", default="", help="effort for cycle sessions (passed to ccloop)")
-    r.add_argument("--cutoff", type=int, default=None, help="ccloop relay cutoff, thousands of tokens")
+    r.add_argument("--model", default="",
+                   help="model for cycle sessions (passed to ccloop); overrides [session].model")
+    r.add_argument("--effort", default="",
+                   help="effort for cycle sessions (passed to ccloop); overrides [session].effort")
+    r.add_argument("--cutoff", type=int, default=None,
+                   help="ccloop relay cutoff, thousands of tokens; overrides [session].cutoff")
 
     sub.add_parser("report", help="end a cycle: the cycle session sends its report as JSON on stdin")
 
@@ -94,8 +97,9 @@ def cmd_measure(since: str | None) -> int:
 
 def cmd_run(args) -> int:
     adapter = adapter_here()
+    cutoff = args.cutoff if args.cutoff is not None else adapter.cutoff
     runner = Runner(adapter, headless=args.headless, once=args.once, max_cycles=args.max_cycles,
-                    model=args.model, effort=args.effort, cutoff=args.cutoff)
+                    model=args.model or adapter.model, effort=args.effort or adapter.effort, cutoff=cutoff)
     try:
         return runner.run()
     except (LockHeld, SessionError) as exc:

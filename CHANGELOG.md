@@ -4,6 +4,24 @@ What changed in this project, newest first. Every entry is headed with the date
 and the version, `CCIMPROVE_VERSION` in `ccimprove/__init__.py` (before 0.3.0,
 the `VERSION` file): patch for a fix, minor for a feature, major for a break.
 
+## 2026-12-15 — 0.4.0 — session settings in the adapter
+
+The work: an app sets how its cycle sessions run (model, effort, ccloop's
+relay cutoff) in its adapter, instead of on every `ccimprove run`.
+
+Why: the settings were only `run` flags, so a run started without
+`--cutoff` fell back to ccloop's 250k-token default and relayed a cycle
+session well short of its context window.
+
+- ccimprove/adapter.py: `[session]` with `model`, `effort`, `cutoff`
+  (integer ≥ 0, absent = ccloop's default).
+- ccimprove/cli.py: `run --model/--effort/--cutoff` override the adapter's
+  `[session]` for that run.
+- templates/adapter.toml, docs/adapter.md, docs/getting-started.md: the
+  section and its fields.
+- tests/test_adapter.py: the fields load, a negative cutoff is refused, and
+  flags win over the adapter.
+
 ## 2026-12-14 — 0.3.0 — init, measure and run
 
 The work: ccimprove as a command an app adopts. An app writes an adapter in

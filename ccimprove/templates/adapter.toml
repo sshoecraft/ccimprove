@@ -47,3 +47,12 @@ timeout = 600         # seconds
 command = ""
 # true: run it after the test passes. false: show it and ask y/N first.
 auto = false
+
+[session]
+# How cycle sessions run, passed to ccloop. `ccimprove run --model/--effort/
+# --cutoff` overrides these for one run. Empty or absent = ccloop's default.
+model = ""
+effort = ""
+# Relay cutoff in thousands of tokens; 0 = relay only when the context window
+# fills. Absent = ccloop's default (250).
+# cutoff = 0
