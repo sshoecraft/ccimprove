@@ -1,0 +1,49 @@
+# ccimprove adapter for this app. Field reference: docs/adapter.md in ccimprove.
+# Every command below is a shell command run from the app root, with
+#   CCIMPROVE_ROOT   the app root
+#   CCIMPROVE_SINCE  ISO-8601 UTC start of the window being measured
+#   CCIMPROVE_CYCLE  the cycle number (empty for `ccimprove measure`)
+# in its environment.
+
+[app]
+name = "CHANGE-ME"
+# This app's own rules for a cycle session: what it must know about the app,
+# its rulings, how to diagnose. ccimprove already tells the session how a cycle
+# works (evidence, one change, test, report); don't repeat that here.
+prompt = ".ccimprove/cycle.md"
+# Must exit 0 before a change counts. Empty = no test.
+test = ""
+
+[change]
+# Globs a cycle session may edit: relative to the app root, or absolute (for a
+# base project the app builds on). `**` crosses directories, `*` does not.
+may_change = ["src/**", "tests/**", "CHANGELOG.md"]
+# Never edited, even where may_change matches.
+never_touch = []
+
+[evidence]
+# Blocks until there is something worth a cycle (a fault, the end of a trading
+# day), then prints a short digest of it on stdout. Required by `ccimprove run`.
+wait = ""
+# Exit codes of `wait`: evidence is here / nothing yet, call again.
+# Any other exit is an outage: logged, retried after 15 s doubling to 15 min.
+ready = [0]
+again = []
+
+# One [[metric]] per number a change is judged on. The command's last non-empty
+# stdout line is {"value": <number>, "n": <samples>} or a bare number (n = 1).
+# Measure over CCIMPROVE_SINCE..now, and make it a rate or a ratio, not a total:
+# the windows before and after a change are not the same length.
+[[metric]]
+name = "CHANGE-ME"
+command = "CHANGE-ME"
+better = "lower"      # "higher" or "lower"
+noise = 0.0           # changes smaller than this are flat
+min_n = 1             # samples needed since a change before it is judged
+timeout = 600         # seconds
+
+[deploy]
+# Puts a change live. Empty = a change is live as soon as it is made.
+command = ""
+# true: run it after the test passes. false: show it and ask y/N first.
+auto = false

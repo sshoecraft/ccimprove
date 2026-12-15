@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ccimprove"
+dynamic = ["version"]
+description = "Continuous improvement for an app, run by Claude Code: measure, find the cause, change one thing, verify."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+authors = [{ name = "Steve Shoecraft" }]
+dependencies = [
+    "tomli>=1.1; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+ccimprove = "ccimprove.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "ccimprove.CCIMPROVE_VERSION" }
+
+[tool.setuptools.packages.find]
+include = ["ccimprove"]
+
+[tool.setuptools.package-data]
+ccimprove = ["templates/*", "prompts/*"]

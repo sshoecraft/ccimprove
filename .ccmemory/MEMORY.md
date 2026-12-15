@@ -1,0 +1,3 @@
+## feedback
+- [feedback-ccimprove-is-an-interactive-cli-keep-scope-to-what-was-asked](feedback-ccimprove-is-an-interactive-cli-keep-scope-to-what-was-asked.md) — ccimprove is an interactive CLI (ccimprove run in a terminal); owner rejected scheduled reviews, launchd, canaries, per-instance versions as over-des…
+- [feedback-ccimprove-never-edits-other-projects-they-consume-the-docs](feedback-ccimprove-never-edits-other-projects-they-consume-the-docs.md) — Sessions in ccimprove change no other project's files; each app writes its own adapter from ccimprove's docs
