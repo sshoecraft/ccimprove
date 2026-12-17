@@ -154,8 +154,10 @@ setup is not usable. 130: stopped by you.
 
 ## What a cycle session can and cannot do
 
-It may edit only `[change].may_change`, never `never_touch` or `.ccimprove/`;
-other edits are refused. Before choosing a hypothesis it searches the earlier
+It may edit only `[change].may_change` and `[change].records`, never
+`never_touch` or `.ccimprove/`; other edits are refused. Records are its own
+notes on the app (a review log), not a change: writing them never makes a
+cycle count as changed. Before choosing a hypothesis it searches the earlier
 cycles in `.ccimprove/ledger.jsonl`, so it does not retry what already failed.
 It makes at most one change per cycle, and none when the evidence proves no
 cause; it runs the app's test, and must send a report to end the cycle. A

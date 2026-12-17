@@ -4,6 +4,36 @@ What changed in this project, newest first. Every entry is headed with the date
 and the version, `CCIMPROVE_VERSION` in `ccimprove/__init__.py` (before 0.3.0,
 the `VERSION` file): patch for a fix, minor for a feature, major for a break.
 
+## 2026-12-17 — 0.7.0 — a cycle's own records
+
+The work: a cycle can write its own records (a review log, a verdict ledger)
+without that counting as a change to the app.
+
+Why: the first review-only app (its loop changes nothing; each cycle appends
+its verdicts to a log in the tree) had every cycle recorded `no-change` with
+files changed, which left it unresolved and stopped `run` after each one, so
+the owner had to answer at the terminal every cycle. macOS AppleDouble files
+(`._name`), written beside the log on a network share, counted as changed
+files too.
+
+- ccimprove/adapter.py: `[change].records` (globs, default `[]`).
+  `may_change` may be `[]` when `records` is not.
+- ccimprove/scope.py: the scope hook allows edits to records as it does to
+  `may_change`; `never_touch` and `.ccimprove/` still win.
+- ccimprove/changes.py: records are watched with `may_change` and kept out of
+  `files_changed` and `files_unreported`; the cycle entry lists them in
+  `records_written`. A file matching both is a record. AppleDouble files are
+  never counted.
+- ccimprove/report.py: a report whose `files` lists a record is refused, so
+  records alone never reach the test or the deploy.
+- ccimprove/loop.py: the task names the records; `run` prints the records
+  written; the next session is told which records the last cycle wrote.
+- ccimprove/prompts/cycle.md, templates/adapter.toml, docs/adapter.md,
+  docs/design.md, docs/getting-started.md, README.md: records.
+- tests: the field, the hook, the report refusal, two review-only cycles
+  writing records (and an AppleDouble file) running on unresolved-free, and
+  records winning over `may_change`.
+
 ## 2026-12-15 — 0.6.0 — verdicts on few samples
 
 The work: an app with few samples a day can run the loop without it stalling

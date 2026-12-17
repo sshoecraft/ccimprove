@@ -22,6 +22,16 @@ def test_check(app):
     assert check([], a) == ["the report must be one JSON object"]
 
 
+def test_a_record_is_not_a_change(app):
+    adapter = app / ".ccimprove" / "adapter.toml"
+    adapter.write_text(adapter.read_text().replace('never_touch', 'records = ["reviews/**"]\nnever_touch'))
+    a = load(app)
+    problems = check({**GOOD, "files": ["src/a.py", "reviews/learning.jsonl"]}, a)
+    assert len(problems) == 1 and "'reviews/learning.jsonl' is a record" in problems[0]
+    assert check({**GOOD, "files": [str(app / "reviews" / "x.md")]}, a) != []
+    assert check(GOOD, a) == []
+
+
 def env(monkeypatch, app, run_id="r1"):
     monkeypatch.setenv("CCIMPROVE_ROOT", str(app))
     monkeypatch.setenv("CCIMPROVE_CYCLE", "4")

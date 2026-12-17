@@ -211,6 +211,48 @@ def test_files_changed_with_no_report_leave_the_cycle_unresolved(tmp_path, monke
     assert "src/fixed" in led.unresolved()[1]
 
 
+def test_records_written_in_a_no_change_cycle_leave_it_resolved(tmp_path, monkeypatch):
+    # A review-only app: nothing may change, every cycle appends to its review log.
+    app = make_app(tmp_path / "app", ADAPTER.format(deploy="false", auto="true").replace(
+        'may_change = ["src/**"]', 'may_change = []\nrecords = ["reviews/**"]'))
+    fake_ccloop(tmp_path, monkeypatch)
+    (app / "reviews").mkdir()
+    (app / "reviews" / "learning.jsonl").write_text('{"cycle": 0}\n')
+    inner = fake_session(changed=False)
+    seen = {}
+
+    def start(adapter, cycle, since, task, **kwargs):
+        seen["task"] = task
+        with open(adapter.root / "reviews" / "learning.jsonl", "a") as fh:
+            fh.write(f'{{"cycle": {cycle}}}\n')
+        (adapter.root / "reviews" / "._learning.jsonl").write_text("AppleDouble")
+        return inner(adapter, cycle, since, task, **kwargs)
+
+    r, lines = runner(app, start)
+    r.once = False
+    r.max_cycles = 2
+    assert r.run() == 0
+    led = Ledger(app / ".ccimprove")
+    assert [c["status"] for c in led.cycles()] == ["no-change", "no-change"]
+    cycle = led.cycles()[0]
+    assert cycle["files_changed"] == [] and cycle["files_unreported"] == []
+    assert cycle["records_written"] == ["reviews/learning.jsonl"]
+    assert "tests" not in cycle and "deploy" not in cycle
+    assert led.unresolved() is None
+    assert any("records written: reviews/learning.jsonl" in line for line in lines)
+    assert "records (yours to write; not a change): reviews/**" in seen["task"]
+    assert "Records it wrote: reviews/learning.jsonl" in seen["task"]
+
+
+def test_records_win_where_may_change_also_matches(app):
+    from ccimprove import changes
+    real = os.path.realpath(app)
+    actual = [os.path.join(real, "src", "a.py"), os.path.join(real, "src", "log", "x.jsonl")]
+    out = changes.compare(actual, ["src/a.py"], app, ["src/log/**"])
+    assert out == {"files_changed": ["src/a.py"], "files_unreported": [],
+                   "records_written": ["src/log/x.jsonl"]}
+
+
 def test_no_change_and_no_report(tmp_path, monkeypatch):
     app = make_app(tmp_path / "app", ADAPTER.format(deploy="true", auto="true"))
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
@@ -357,6 +399,7 @@ def test_snapshot_sees_only_what_the_session_may_change(app):
     assert shown == ["CHANGELOG.md", "src/a.py"]
     (app / "src" / "a.py").write_text("22")
     (app / "src" / "new.py").write_text("n")
+    (app / "src" / "._a.py").write_text("AppleDouble: macOS metadata, not a change")
     (app / "CHANGELOG.md").unlink()
     (app / "other.py").write_text("changed, but outside")
     diff = [changes.shown(p, app) for p in changes.changed(before, changes.snapshot(a))]

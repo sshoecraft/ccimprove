@@ -75,8 +75,27 @@ never seen the app and has one cycle to find and fix one thing.
 
 | field | type | default | what it is |
 |---|---|---|---|
-| `may_change` | list of globs | required, non-empty | files a cycle session may edit |
-| `never_touch` | list of globs | `[]` | files never edited, even where `may_change` matches |
+| `may_change` | list of globs | required; may be `[]` only when `records` is not | files a cycle session may edit |
+| `never_touch` | list of globs | `[]` | files never edited, even where `may_change` or `records` matches |
+| `records` | list of globs | `[]` | files a cycle session may write as its own records (a review log, a verdict ledger), which are not a change to the app. Where a file matches both `records` and `may_change`, it is a record |
+
+**Records.** Some apps want each cycle to leave a record of what it found
+whether or not it changes anything: a review-only loop that appends its
+verdicts to a log, say. A file matching `records`:
+
+- may be written by the session, as `may_change` allows;
+- is never counted as changed: it is not in the cycle's `files_changed` or
+  `files_unreported`, so writing it in a cycle that reports `"changed": false`
+  does not leave the cycle unresolved. The ledger lists it in
+  `records_written`;
+- never triggers the test or the deploy: those follow only a report of
+  `"changed": true`, and a report's `files` may not list a record (it is
+  refused). A cycle that wrote only records reports `"changed": false`.
+
+A review-only app (one whose loop changes nothing) sets `may_change = []` and
+`records` to where its reviews go. Records are still in the app's tree:
+what reads them (a script the app's rules tell the session to run, the app
+itself) is the app's business, as everything else in its tree is.
 
 Globs are relative to the app root, or absolute (for a base project outside
 it); `~` expands to the home directory. `**` matches across directories
@@ -88,10 +107,10 @@ How it is enforced: the cycle session gets a PreToolUse hook (`ccimprove hook
 scope`) on Edit, Write, MultiEdit and NotebookEdit, and permission deny rules
 for `.ccimprove/**` and every `never_touch` glob. An edit is refused when its
 file is in `.ccimprove/`, matches `never_touch`, or matches no `may_change`
-glob. The hook fails closed: if it cannot read the adapter it refuses every
+or `records` glob. The hook fails closed: if it cannot read the adapter it refuses every
 edit. A shell command that writes files is not seen by the hook; the session
 is told never to do that, and a file it changes that way inside `may_change`
-is caught afterwards (see "What a cycle actually changed").
+(not `records`) is caught afterwards (see "What a cycle actually changed").
 
 ## `[evidence]`
 
@@ -238,10 +257,10 @@ EOF
 
 | field | type | required | what it says |
 |---|---|---|---|
-| `changed` | bool | always | whether this cycle changed files |
+| `changed` | bool | always | whether this cycle changed files; records (`[change].records`) are not a change |
 | `cause` | string | always | what the evidence showed and the cause found, or why none was found |
 | `change` | string | when changed | what was changed and why it addresses the cause |
-| `files` | list of strings | when changed | every file the change touched, relative to the app root or absolute; checked against what actually changed |
+| `files` | list of strings | when changed | every file the change touched, relative to the app root or absolute; checked against what actually changed. A record is refused here |
 | `tests` | string | when changed | the tests run and their result |
 | `metrics` | list of metric names | when changed | the adapter's metrics this change should move: what verification waits on. Every metric is judged regardless |
 | `upstream` | string | no | a cause found outside `may_change`, with its evidence, for whoever owns that code |
@@ -260,17 +279,21 @@ and sends it again. An accepted one is stored as
 
 The report's `files` is the session's claim; ccimprove checks it. Just before
 the session starts, it records the size and modification time of every file
-the session may change (`may_change`, less `never_touch`, skipping `.git`,
-`.ccimprove`, `.ccloop` and caches such as `__pycache__` and `node_modules`).
-When the session ends it records them again. The files that differ are what
-changed during the session, so edits the owner made before the cycle are not
-counted. ccimprove reads the tree for this and writes nothing; it does not use
-git, and an app need not.
+the session may write (`may_change` and `records`, less `never_touch`,
+skipping `.git`, `.ccimprove`, `.ccloop`, caches such as `__pycache__` and
+`node_modules`, and macOS AppleDouble files, `._name`, which the OS writes
+beside a file on a share that cannot hold its extended attributes). When the
+session ends it records them again. The files that differ are what changed
+during the session, so edits the owner made before the cycle are not counted.
+ccimprove reads the tree for this and writes nothing; it does not use git, and
+an app need not.
 
-The cycle's ledger entry holds `files_changed` (what changed) and
-`files_unreported` (what changed but the report does not list), and `run`
-prints the unreported ones. Files that changed in a cycle whose session sent
-no report, or reported no change, leave the cycle unresolved.
+The cycle's ledger entry holds `files_changed` (what changed, records
+excluded), `files_unreported` (what changed but the report does not list) and
+`records_written` (the records the session wrote), and `run` prints the
+records written and the unreported files. Files that changed in a cycle whose
+session sent no report, or reported no change, leave the cycle unresolved;
+records do not.
 
 Its limits: anything else that writes inside `may_change` while the session
 runs (the app itself, the session's own test runs writing output there) shows
@@ -291,7 +314,8 @@ cycle leaves its change **unresolved** when:
 - its outcome is `regressed` on a metric with `stops = true`: the change is
   live and made that metric worse;
 - files changed during a session that sent no report (`no-report`,
-  `stopped`) or reported `"changed": false`.
+  `stopped`) or reported `"changed": false`. Records (`[change].records`) do
+  not count.
 
 `run` prints why and stops (exit 1). ccimprove does not revert anything: how a
 change is backed out is the app's business (git, a redeploy, a manual edit),

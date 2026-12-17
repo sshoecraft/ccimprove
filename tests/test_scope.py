@@ -34,6 +34,22 @@ def test_decide(app):
     assert ".ccimprove/" in decide(str(app / ".ccimprove/adapter.toml"), app, ["**"], [])
 
 
+def test_decide_allows_records(app):
+    records = ["reviews/**"]
+    assert decide(str(app / "reviews/learning.jsonl"), app, [], [], records) is None
+    assert decide(str(app / "reviews/x"), app, [], ["reviews/x"], records) is not None
+    refused = decide(str(app / "src/x.py"), app, [], [], records)
+    assert "[change].may_change (nothing) and [change].records (reviews/**)" in refused
+    assert ".ccimprove/" in decide(str(app / ".ccimprove/ledger.jsonl"), app, [], [], [".ccimprove/**"])
+
+
+def test_hook_allows_records(app, monkeypatch):
+    adapter = app / ".ccimprove/adapter.toml"
+    adapter.write_text(adapter.read_text().replace('never_touch', 'records = ["reviews/**"]\nnever_touch'))
+    assert run_hook(app, "Write", str(app / "reviews/learning.jsonl"), monkeypatch) == 0
+    assert run_hook(app, "Write", str(app / "README.md"), monkeypatch) == 2
+
+
 def test_decide_sees_through_symlinks(tmp_path, app):
     link = tmp_path / "link"
     link.symlink_to(app)

@@ -31,7 +31,10 @@ evidence and act; nothing inside the limits below needs anyone's approval.
 It waited for this evidence and measured the metrics before you started. It
 notes every file you may change before you start and compares after you
 finish: the report's `files` must list every file you changed, and a report of
-no change must leave them as they were. After your report it runs the app's
+no change must leave them as they were. Files in the adapter's
+`[change].records` are your own records (a review log, a verdict ledger), not a
+change to the app: write them whenever the app's rules say to, never list them
+in `files`, and a cycle that wrote only records reports `"changed": false`. After your report it runs the app's
 test again, deploys the change with the app's own deploy command, waits for
 fresh evidence and measures every metric again. Every metric is judged, not
 only those you name: the ones you name are what the change should move and
@@ -45,7 +48,8 @@ the running app yourself unless the app's rules below tell you to.
 
 ## Limits
 
-- You may edit only files matching the adapter's `[change].may_change`; never
+- You may edit only files matching the adapter's `[change].may_change` or
+  `[change].records`; never
   `[change].never_touch` and never anything in `.ccimprove/`. Edits outside are
   refused by a hook. Never write files with shell commands (`sed -i`, `>`,
   `tee`, a script) to get around that.

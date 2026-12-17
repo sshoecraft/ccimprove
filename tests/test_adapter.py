@@ -54,6 +54,20 @@ def test_stops_and_verdict_within(app):
     assert "[evidence].verdict_within: must be more than 0 hours" in exc.value.problems
 
 
+def test_records_and_a_review_only_scope(app):
+    assert load(app).records == []
+    adapter = app / ".ccimprove" / "adapter.toml"
+    text = adapter.read_text().replace('may_change = ["src/**", "CHANGELOG.md"]',
+                                       'may_change = []\nrecords = ["reviews/**"]')
+    adapter.write_text(text)
+    a = load(app)
+    assert a.may_change == [] and a.records == ["reviews/**"]
+    adapter.write_text(text.replace('records = ["reviews/**"]', "records = []"))
+    with pytest.raises(AdapterError) as exc:
+        load(app)
+    assert "[change].may_change: empty, and no records; a cycle could write nothing" in exc.value.problems
+
+
 def test_session_cutoff_must_not_be_negative(app):
     adapter = app / ".ccimprove" / "adapter.toml"
     adapter.write_text(adapter.read_text() + "\n[session]\ncutoff = -1\n")

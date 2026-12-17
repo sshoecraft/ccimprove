@@ -5,7 +5,7 @@ It sees every Edit, Write, MultiEdit and NotebookEdit before it happens and
 refuses one whose file is:
 - inside the app's `.ccimprove/` (the adapter, the ledger: what judges the cycle);
 - matched by `[change].never_touch`;
-- not matched by `[change].may_change`.
+- matched by neither `[change].may_change` nor `[change].records`.
 It fails closed: an adapter it cannot read refuses every edit.
 
 A shell command that writes files (`sed -i`, a redirect) is not a tool call this
@@ -77,17 +77,22 @@ def matches(path: str, patterns: list[str], root: Path) -> bool:
     return any(glob_regex(absolute(p, root)).match(path) for p in patterns)
 
 
-def decide(path: str, root: Path, may_change: list[str], never_touch: list[str]) -> str | None:
+def decide(path: str, root: Path, may_change: list[str], never_touch: list[str],
+           records: list[str] | None = None) -> str | None:
     """None if the edit may go ahead, else the reason it may not."""
     path = os.path.realpath(path)
     root = Path(os.path.realpath(root))
+    records = records or []
     own = str(root / FOLDER)
     if path == own or path.startswith(own + os.sep):
         return f"{path} is in {FOLDER}/, which holds what judges this cycle; a cycle never edits it"
     if matches(path, never_touch, root):
         return f"{path} matches [change].never_touch in the adapter"
-    if not matches(path, may_change, root):
-        return (f"{path} is outside [change].may_change ({', '.join(may_change)}); "
+    if not matches(path, may_change, root) and not matches(path, records, root):
+        allowed = f"[change].may_change ({', '.join(may_change) or 'nothing'})"
+        if records:
+            allowed += f" and [change].records ({', '.join(records)})"
+        return (f"{path} is outside {allowed}; "
                 "if the cause is there, say so in the report's `upstream` field instead")
     return None
 
@@ -117,7 +122,7 @@ def hook(stdin=None) -> int:
     except AdapterError as exc:
         print(f"ccimprove scope hook: cannot read the adapter, refusing every edit: {exc}", file=sys.stderr)
         return 2
-    reason = decide(path, root, adapter.may_change, adapter.never_touch)
+    reason = decide(path, root, adapter.may_change, adapter.never_touch, adapter.records)
     if reason:
         print(f"ccimprove: refused: {reason}", file=sys.stderr)
         return 2

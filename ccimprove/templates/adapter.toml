@@ -18,8 +18,12 @@ test = ""
 # Globs a cycle session may edit: relative to the app root, or absolute (for a
 # base project the app builds on). `**` crosses directories, `*` does not.
 may_change = ["src/**", "tests/**", "CHANGELOG.md"]
-# Never edited, even where may_change matches.
+# Never edited, even where may_change or records matches.
 never_touch = []
+# Globs a cycle session may write as its own records (a review log, a verdict
+# ledger): not a change to the app, so never tested, deployed, or counted as
+# changed in a cycle that reports no change. Records wins where both match.
+records = []
 
 [evidence]
 # Blocks until there is something worth a cycle (a fault, the end of a trading

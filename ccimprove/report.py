@@ -15,14 +15,17 @@ import sys
 from pathlib import Path
 
 from .adapter import FOLDER, Adapter, AdapterError, load
+from .scope import matches
 
 #: field: (type, required when changed, required when not changed, what it says)
 FIELDS = {
-    "changed": ("bool", True, True, "true if this cycle changed files, false if it changed nothing"),
+    "changed": ("bool", True, True, "true if this cycle changed files, false if it changed nothing "
+                "(records it wrote in [change].records are not a change)"),
     "cause": ("str", True, True, "what the evidence showed and the cause found, or why none was found"),
     "change": ("str", True, False, "what was changed and why that addresses the cause"),
     "files": ("list[str]", True, False,
-              "every file the change touched; checked against the files that actually changed"),
+              "every file the change touched, records excluded; checked against the files that "
+              "actually changed"),
     "tests": ("str", True, False, "the tests run and their result"),
     "metrics": ("list[str]", True, False,
                 "names of the adapter's metrics this change should move: what the verdict waits on. "
@@ -62,6 +65,18 @@ def check(report, adapter: Adapter) -> list[str]:
         if kind == "list[str]" and not (isinstance(value, list) and value
                                          and all(isinstance(v, str) and v for v in value)):
             problems.append(f"{key}: must be a non-empty list of strings")
+    files = report.get("files")
+    if isinstance(files, list) and adapter.records:
+        root = Path(os.path.realpath(adapter.root))
+        for f in files:
+            if not isinstance(f, str) or not f:
+                continue
+            path = os.path.expanduser(f)
+            path = os.path.realpath(path if os.path.isabs(path) else root / path)
+            if matches(path, adapter.records, root):
+                problems.append(f"files: {f!r} is a record ([change].records), not a change to the app; "
+                                "list only the change's files, and if records are all you wrote, "
+                                "the report is \"changed\": false")
     names = report.get("metrics")
     if isinstance(names, list):
         known = [m.name for m in adapter.metrics]

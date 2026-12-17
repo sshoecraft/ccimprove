@@ -99,8 +99,9 @@ app's choice, made in its adapter. The adapter says:
 - **Metrics:** the app's own commands, each printing a value and a sample
   count over a window; ccimprove knows only their names, direction, noise and
   minimum sample.
-- **Change scope:** what a cycle may change and what it must never touch,
-  enforced by a hook and deny rules, not only stated.
+- **Change scope:** what a cycle may change, where it may write its own
+  records, and what it must never touch, enforced by a hook and deny rules,
+  not only stated.
 - **Test and deploy:** the app's own commands; ccimprove runs them, the cycle
   session never does. How a change is backed out is the app's too; ccimprove
   only stops and asks the owner.
@@ -162,6 +163,12 @@ reason for part of this design.
   verdict, and a metric needing 15 positions held its first cycle for days.
 - What a cycle changed is checked by comparing file sizes and times before and
   after the session, not by version control.
+- A cycle's own records are not a change. An app may name paths
+  (`[change].records`) where a session writes what it found, whatever it
+  changed: they are watched, but never counted as changed, tested or
+  deployed. Without them a review-only loop, one that appends its verdicts to a
+  log and changes nothing, left every cycle unresolved and needed the owner at
+  the terminal after each one.
 
 ## Open
 

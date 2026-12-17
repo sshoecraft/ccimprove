@@ -15,7 +15,8 @@ from what it says. Entry kinds:
 
 A cycle leaves its change unresolved when it failed the test, was not
 deployed, regressed a metric, or changed files with no accepted report (or a
-report of no change). `run` stops there and does not start another cycle on
+report of no change). Records the session wrote (`[change].records`) are not
+in `files_changed`, so they never leave a cycle unresolved. `run` stops there and does not start another cycle on
 top of it until the owner says it is resolved.
 """
 from __future__ import annotations

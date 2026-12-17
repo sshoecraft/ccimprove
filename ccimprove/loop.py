@@ -55,6 +55,8 @@ def last_cycle_text(ledger: Ledger) -> str:
         text.append(f"Next, as it left it: {rep['next']}")
     if last.get("files_changed"):
         text.append("Files that changed during it: " + ", ".join(last["files_changed"]))
+    if last.get("records_written"):
+        text.append("Records it wrote: " + ", ".join(last["records_written"]))
     v = ledger.verdict(last.get("cycle"))
     if v:
         head = f"Verdict: {v['outcome']}: " if v.get("outcome") else "Verdict: "
@@ -70,8 +72,9 @@ def build_task(adapter: Adapter, ledger: Ledger, cycle: int, since: str,
                before: list[metrics.Reading], digest: str) -> str:
     discipline = resources.files("ccimprove").joinpath("prompts/cycle.md").read_text()
     app_rules = adapter.prompt_path.read_text()
-    may = ", ".join(adapter.may_change)
+    may = ", ".join(adapter.may_change) or "(nothing listed)"
     never = ", ".join(adapter.never_touch) or "(nothing listed)"
+    records = ", ".join(adapter.records) or "(nothing listed)"
     example = json.dumps({"changed": True, "cause": "...", "change": "...", "files": ["..."],
                           "tests": "...", "metrics": [adapter.metrics[0].name], "next": "..."}, indent=2)
     return f"""# ccimprove cycle {cycle}: {adapter.name}
@@ -80,6 +83,7 @@ def build_task(adapter: Adapter, ledger: Ledger, cycle: int, since: str,
 ## This app
 
 - may change: {may}
+- records (yours to write; not a change): {records}
 - never touch: {never}
 - the app's test: {adapter.test or "(none in the adapter)"}
 - metrics: {", ".join(f"{m.name} ({m.better} is better)" for m in adapter.metrics)}
@@ -241,7 +245,7 @@ class Runner:
                  "evidence": digest[:DIGEST_HEAD], "before": readings_dict(before)}
         rep = report.load_report(self.adapter.root, n)
         reported = rep.get("files") or [] if rep and rep.get("changed") else []
-        entry.update(changes.compare(actual, reported, self.adapter.root))
+        entry.update(changes.compare(actual, reported, self.adapter.root, self.adapter.records))
         if rep is None:
             entry["status"] = "stopped" if run.stopped_by_user else "no-report"
             entry["ccloop_exit"] = run.returncode
@@ -282,7 +286,10 @@ class Runner:
         return result, digest
 
     def say_files(self, n: int, entry: dict) -> None:
-        """Name files that changed during the session but are not in its report."""
+        """Name the records the session wrote, and files that changed during it
+        but are not in its report."""
+        if entry.get("records_written"):
+            self.line(f"cycle {n}: records written: " + ", ".join(entry["records_written"]))
         if entry.get("files_unreported"):
             self.line(f"cycle {n}: files changed during the session that the report does not list: "
                       + ", ".join(entry["files_unreported"]))

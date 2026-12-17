@@ -34,7 +34,11 @@ SCHEMA = {
         "may_change": ("list[str]", True, None,
                        "globs a cycle session may edit; relative to the app root, or absolute"),
         "never_touch": ("list[str]", False, [],
-                        "globs a cycle session may never edit, even where may_change matches"),
+                        "globs a cycle session may never edit, even where may_change or records matches"),
+        "records": ("list[str]", False, [],
+                    "globs a cycle session may write as its own records (a review log, a verdict ledger): "
+                    "not a change to the app, so never counted as changed, tested or deployed; "
+                    "where a file matches both, records wins over may_change"),
     },
     "evidence": {
         "wait": ("str", False, "",
@@ -107,6 +111,7 @@ class Adapter:
     ready: list[int]
     again: list[int]
     metrics: list[Metric] = field(default_factory=list)
+    records: list[str] = field(default_factory=list)
     verdict_within: float | None = None
     deploy: str = ""
     deploy_auto: bool = False
@@ -224,8 +229,9 @@ def load(root: Path) -> Adapter:
         metrics.append(m)
 
     change = tables["change"]
-    if isinstance(change["may_change"], list) and not change["may_change"] and "may_change" in data.get("change", {}):
-        problems.append("[change].may_change: empty; a cycle could change nothing")
+    if (isinstance(change["may_change"], list) and not change["may_change"]
+            and "may_change" in data.get("change", {}) and not change["records"]):
+        problems.append("[change].may_change: empty, and no records; a cycle could write nothing")
     evidence = tables["evidence"]
     if type_ok("list[int]", evidence["ready"]) and type_ok("list[int]", evidence["again"]):
         both = set(evidence["ready"]) & set(evidence["again"])
@@ -255,6 +261,7 @@ def load(root: Path) -> Adapter:
         test=app["test"],
         may_change=change["may_change"],
         never_touch=change["never_touch"],
+        records=change["records"],
         wait=evidence["wait"],
         ready=evidence["ready"],
         again=evidence["again"],
